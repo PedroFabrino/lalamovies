@@ -220,6 +220,19 @@ docker compose -f docker/docker-compose.yml logs caddy
 
 Friends who accepted an invite link will use the same credentials they created during sign-up — no extra accounts or admin access needed.
 
+### Oracle VPS Relay Monitor (Auto-Reboot Watchdog)
+
+When exposing Jellyfin through an Oracle Cloud Always Free micro VPS (`watch.lalamovies.stream` via Caddy + WireGuard), `mdm-relay-monitor` monitors the public endpoint (`GET https://watch.lalamovies.stream/System/Info/Public` every `30s`) while checking that local Jellyfin and home outbound internet are healthy. After 5 consecutive failures, it triggers an out-of-band `SOFTRESET` (escalating to `RESET` after 5m, capped at 3 resets per 6h) via the OCI Compute API and sends alerts to Discord and Telegram.
+
+Run the interactive setup wizard once to create the least-privilege OCI IAM user, policy, and API key in the gitignored `docker/config/oci/` directory:
+
+```bash
+./scripts/oci-relay-wizard.sh
+docker compose up -d relay-monitor
+```
+
+Set `TELEGRAM_ADMIN_CHAT_ID` (with `TELEGRAM_BOT_TOKEN`) and/or `RELAY_ALERT_DISCORD_WEBHOOK_URL` (defaults to `DISCORD_WEBHOOK_URL`) in `.env` to enable alerts. If OCI credentials are not provisioned yet, `mdm-relay-monitor` still starts cleanly in alert-only mode.
+
 ---
 
 ## Frontend Deployment (Vercel)

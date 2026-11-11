@@ -277,6 +277,37 @@ services:
     depends_on:
       - api
 
+  relay-monitor:
+    build:
+      context: ..
+      dockerfile: apps/relay-monitor/Dockerfile
+      network: host
+    container_name: mdm-relay-monitor
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - RELAY_PROBE_URL=${RELAY_PROBE_URL:-https://${JELLYFIN_DOMAIN:-watch.lalamovies.stream}/System/Info/Public}
+      - JELLYFIN_HEALTH_URL=http://jellyfin:8096/health
+      - INTERNET_CHECK_URL=${INTERNET_CHECK_URL:-}
+      - PROBE_INTERVAL_MS=${PROBE_INTERVAL_MS:-}
+      - FAILURE_THRESHOLD=${FAILURE_THRESHOLD:-}
+      - REBOOT_COOLDOWN_MS=${REBOOT_COOLDOWN_MS:-}
+      - ESCALATION_DELAY_MS=${ESCALATION_DELAY_MS:-}
+      - MAX_RESETS_IN_WINDOW=${MAX_RESETS_IN_WINDOW:-}
+      - RESET_WINDOW_MS=${RESET_WINDOW_MS:-}
+      - OCI_CONFIG_FILE=/oci/config
+      - OCI_PRIVATE_KEY_PATH=/oci/oci_api_key.pem
+      - OCI_INSTANCE_OCID=${OCI_INSTANCE_OCID:-}
+      - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
+      - RELAY_ALERT_DISCORD_WEBHOOK_URL=${RELAY_ALERT_DISCORD_WEBHOOK_URL:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_ADMIN_CHAT_ID=${TELEGRAM_ADMIN_CHAT_ID:-}
+    volumes:
+      - ./config/oci:/oci:ro
+    depends_on:
+      - jellyfin
+      - wireguard
+
 volumes:
   app_db:
     name: docker_app_db
