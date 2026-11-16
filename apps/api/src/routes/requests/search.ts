@@ -1,20 +1,20 @@
 import { FastifyPluginAsync } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { systemConfig } from '../../db/schema';
-import { normalizeShowTitle } from '../../services/upNext';
 import { MetadataApiError } from '../../services/metadata';
 import { cleanTorrentTitle } from '../../utils/torrentTitleCleaner';
 import { parseTorrentBuffer } from '../../services/torrentParser';
 import { findMatchingCanonicalRequest } from '../../services/requestDedup';
 import {
-  TmdbEpisodeInfo,
-  TmdbSeasonDetails,
   searchMetadataSchema,
   searchReleasesSchema,
   existsRequestSchema,
 } from './schemas';
+import { seriesProgressRoute } from './seriesProgress';
 
 export const searchRoutes: FastifyPluginAsync = async (app) => {
+  await app.register(seriesProgressRoute);
+
   // GET /requests/prowlarr-status
   app.get('/prowlarr-status', async (request, reply) => {
     const isConfigured = app.prowlarr.isConfigured();
@@ -41,169 +41,6 @@ export const searchRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
-  // GET /requests/series-progress
-  app.get('/series-progress', async (request, reply) => {
-    const query = request.query as {
-      metadataId?: string;
-      metadataSource?: string;
-      seasonNumber?: string;
-      episodeNumber?: string;
-      title?: string;
-      mediaType?: string;
-    };
-
-    const effectiveUserId = request.currentUser?.id;
-    if (!effectiveUserId) {
-      return reply.status(401).send({ error: 'Unauthorized' });
-    }
-
-    if (query.mediaType === 'movie') {
-      const allMovieRequests = app.requestsRepo.findByCriteria({
-        mediaType: 'movie',
-        excludeDeleted: true,
-      });
-
-      const normTitle = query.title ? normalizeShowTitle(query.title) : '';
-      const matched = allMovieRequests.find((r) => {
-        if (query.metadataId && r.metadataId && String(r.metadataId) === String(query.metadataId)) {
-          return true;
-        }
-        if (normTitle && r.title && normalizeShowTitle(r.title) === normTitle) {
-          return true;
-        }
-        return false;
-      });
-
-      const inLibrary = Boolean(
-        matched && ['downloading', 'hardlinking', 'seeding', 'completed', 'queued'].includes(matched.status)
-      );
-
-      return reply.send({
-        highestSeason: null,
-        highestEpisode: null,
-        existingEpisodes: [],
-        suggestedSeason: 1,
-        suggestedEpisode: 1,
-        airDate: null,
-        existingTitle: matched?.title || null,
-        existingMediaType: matched?.mediaType || null,
-        hasExisting: Boolean(matched),
-        inLibrary,
-        status: matched?.status || null,
-      });
-    }
-
-    const userRequests = app.requestsRepo
-      .findByUserId(effectiveUserId, true)
-      .filter((r) => ['tv_show', 'anime'].includes(r.mediaType));
-
-    const normTitle = query.title ? normalizeShowTitle(query.title) : '';
-    const matching = userRequests.filter((r) => {
-      if (query.metadataId && r.metadataId && String(r.metadataId) === String(query.metadataId)) {
-        return true;
-      }
-      if (normTitle && r.title && normalizeShowTitle(r.title) === normTitle) {
-        return true;
-      }
-      return false;
-    });
-
-    const requestedSeason = query.seasonNumber ? parseInt(query.seasonNumber, 10) : undefined;
-    const requestedEp = query.episodeNumber ? parseInt(query.episodeNumber, 10) : undefined;
-
-    if (matching.length === 0) {
-      const targetSeason = requestedSeason && !isNaN(requestedSeason) ? requestedSeason : 1;
-      const targetEp = requestedEp && !isNaN(requestedEp) ? requestedEp : 1;
-      let airDate: string | null = null;
-      const tmdbApiKey = process.env.TMDB_API_KEY;
-      if (tmdbApiKey && query.metadataId && (!query.metadataSource || query.metadataSource === 'tmdb')) {
-        try {
-          const url = `https://api.themoviedb.org/3/tv/${encodeURIComponent(query.metadataId)}/season/${targetSeason}?api_key=${encodeURIComponent(tmdbApiKey)}`;
-          const tmdbRes = await fetch(url);
-          if (tmdbRes.ok) {
-            const sData = (await tmdbRes.json()) as TmdbSeasonDetails;
-            const ep = sData.episodes?.find((e: TmdbEpisodeInfo) => e.episode_number === targetEp);
-            if (ep?.air_date) {
-              airDate = ep.air_date.slice(0, 10);
-            } else if (sData.air_date) {
-              airDate = sData.air_date.slice(0, 10);
-            }
-          }
-        } catch {
-          // Non-blocking
-        }
-      }
-
-      return reply.send({
-        highestSeason: null,
-        highestEpisode: null,
-        existingEpisodes: [],
-        suggestedSeason: targetSeason,
-        suggestedEpisode: targetEp,
-        existingTitle: null,
-        existingMediaType: null,
-        hasExisting: false,
-        inLibrary: false,
-        airDate,
-      });
-    }
-
-    // Determine highest season
-    let highestSeason = 1;
-    for (const r of matching) {
-      if (typeof r.seasonNumber === 'number' && r.seasonNumber > highestSeason) {
-        highestSeason = r.seasonNumber;
-      }
-    }
-
-    const targetSeason = requestedSeason && !isNaN(requestedSeason) ? requestedSeason : highestSeason;
-
-    const seasonEpisodes = matching
-      .filter((r) => (r.seasonNumber ?? 1) === targetSeason && typeof r.episodeNumber === 'number')
-      .map((r) => r.episodeNumber as number)
-      .sort((a, b) => a - b);
-
-    const highestEp = seasonEpisodes.length > 0 ? seasonEpisodes[seasonEpisodes.length - 1] : 0;
-    const suggestedEp = highestEp > 0 ? highestEp + 1 : 1;
-    const lookupEp = requestedEp && !isNaN(requestedEp) ? requestedEp : suggestedEp;
-
-    let airDate: string | null = null;
-    const tmdbApiKey = process.env.TMDB_API_KEY;
-    if (tmdbApiKey && query.metadataId && (!query.metadataSource || query.metadataSource === 'tmdb')) {
-      try {
-        const url = `https://api.themoviedb.org/3/tv/${encodeURIComponent(query.metadataId)}/season/${targetSeason}?api_key=${encodeURIComponent(tmdbApiKey)}`;
-        const tmdbRes = await fetch(url);
-        if (tmdbRes.ok) {
-          const sData = (await tmdbRes.json()) as TmdbSeasonDetails;
-          const ep = sData.episodes?.find((e: TmdbEpisodeInfo) => e.episode_number === lookupEp);
-          if (ep?.air_date) {
-            airDate = ep.air_date.slice(0, 10);
-          } else if (sData.air_date) {
-            airDate = sData.air_date.slice(0, 10);
-          }
-        }
-      } catch {
-        // Non-blocking
-      }
-    }
-
-    const existingTitle = matching[0]?.title || null;
-    const existingMediaType = matching[0]?.mediaType || null;
-
-    return reply.send({
-      highestSeason,
-      highestEpisode: highestEp || null,
-      existingEpisodes: seasonEpisodes,
-      suggestedSeason: targetSeason,
-      suggestedEpisode: suggestedEp,
-      airDate,
-      existingTitle,
-      existingMediaType,
-      hasExisting: true,
-      inLibrary: seasonEpisodes.includes(lookupEp),
-    });
-  });
-
   // POST /requests/search-releases
   app.post('/search-releases', async (request, reply) => {
     const parseResult = searchReleasesSchema.safeParse(request.body);
@@ -214,7 +51,10 @@ export const searchRoutes: FastifyPluginAsync = async (app) => {
       });
     }
 
-    const { mediaType, title, year, seasonNumber, episodeNumber, romajiTitle, englishTitle } = parseResult.data;
+    const {
+      mediaType, title, year, seasonNumber, episodeNumber,
+      romajiTitle, englishTitle, ptBrTitle, preferredLanguage,
+    } = parseResult.data;
 
     try {
       const result = await app.prowlarr.searchReleases({
@@ -225,6 +65,8 @@ export const searchRoutes: FastifyPluginAsync = async (app) => {
         episodeNumber,
         romajiTitle,
         englishTitle,
+        ptBrTitle,
+        preferredLanguage,
       });
 
       if (!result.isConfigured || !result.isReachable) {
@@ -294,7 +136,10 @@ export const searchRoutes: FastifyPluginAsync = async (app) => {
 
       const apiKey = configRow?.value || process.env.TMDB_API_KEY;
 
-      const candidates = await app.metadata.searchMedia(searchQuery, mediaType, { apiKey });
+      let candidates = await app.metadata.searchMedia(searchQuery, mediaType, { apiKey });
+      if (typeof app.metadata.enrichPtBrTitles === 'function') {
+        candidates = await app.metadata.enrichPtBrTitles(candidates, mediaType, searchQuery, apiKey);
+      }
 
       return reply.send({
         query: searchQuery,

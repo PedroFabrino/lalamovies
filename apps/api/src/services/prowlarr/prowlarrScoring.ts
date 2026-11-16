@@ -4,6 +4,8 @@ import { isQualifiedPreferred } from '../../utils/preferredIndexer';
 export type Resolution = '2160p' | '1080p' | '720p' | '480p' | 'unknown';
 export type VideoCodec = 'x265' | 'x264' | 'av1' | 'xvid' | 'unknown';
 export type ReleaseSource = 'bluray' | 'web' | 'remux' | 'hdtv' | 'cam' | 'unknown';
+export type AudioLanguage = 'dual' | 'dublado' | 'multi' | 'original';
+export type PreferredLanguage = 'pt-br' | 'original' | 'any';
 
 export interface ScoreOptions {
   mediaType?: 'movie' | 'tv_show' | 'anime' | 'private';
@@ -12,6 +14,7 @@ export interface ScoreOptions {
   episodeNumber?: number | null;
   title?: string;
   aliases?: string[];
+  preferredLanguage?: PreferredLanguage | null;
 }
 
 export function isTitleRelevant(
@@ -80,7 +83,30 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(1024, clampedIndex)).toFixed(1)} ${units[clampedIndex]}`;
 }
 
-export function parseReleaseTitle(title: string): { resolution: Resolution; codec: VideoCodec; source: ReleaseSource } {
+/** Classify torrent release audio track from title conventions, excluding subtitle-only markers. */
+export function parseAudioLanguage(title: string): AudioLanguage {
+  const cleaned = title.replace(
+    /\b(?:multi[-_. ]?subs?|msubs|sub[-_. ]?pt[-_. ]?br|leg(?:endado)?[-_. ]?pt[-_. ]?br)\b/gi,
+    ' '
+  );
+  if (/\b(?:dual(?:[-_. ]?[aá]udio)?|[aá]udio[-_. ]?duplo)\b/i.test(cleaned)) {
+    return 'dual';
+  }
+  if (/\b(?:dublado|dub|pt[-_. ]?br|ptbr|portugu[eê]s|brazilian|nacional)\b/i.test(cleaned)) {
+    return 'dublado';
+  }
+  if (/\b(?:multi(?:[-_. ]?[aá]udio)?)\b/i.test(cleaned)) {
+    return 'multi';
+  }
+  return 'original';
+}
+
+export function parseReleaseTitle(title: string): {
+  resolution: Resolution;
+  codec: VideoCodec;
+  source: ReleaseSource;
+  audioLanguage: AudioLanguage;
+} {
   const lower = title.toLowerCase();
 
   // 1. Resolution
@@ -121,7 +147,10 @@ export function parseReleaseTitle(title: string): { resolution: Resolution; code
     source = 'hdtv';
   }
 
-  return { resolution, codec, source };
+  // 4. Audio Language
+  const audioLanguage = parseAudioLanguage(title);
+
+  return { resolution, codec, source, audioLanguage };
 }
 
 export interface ScorableCandidate {
@@ -136,6 +165,7 @@ export interface ScorableCandidate {
   resolution: Resolution;
   codec: VideoCodec;
   source: ReleaseSource;
+  audioLanguage?: AudioLanguage;
   isPrivateTracker?: boolean;
   isPreferred?: boolean;
 }
@@ -259,6 +289,43 @@ export function scoreRelease(
   // Preferred Indexer bonus (+300 points for qualified preferred candidates)
   if (isQualifiedPreferred(candidate)) {
     score += 300;
+  }
+
+  // Prefer Multi-Subs / PT-BR / Dual releases and penalize foreign-only subtitle groups (e.g. VOSTFR)
+  const hasMultiOrPtBr = /\b(multi[-_. ]?subs?|msubs|pt[-_. ]?br|portugu[eê]s|brazilian|dual)\b/i.test(candidate.title);
+  const hasForeignOnlySubs =
+    !hasMultiOrPtBr &&
+    !/\bmulti\b/i.test(candidate.title) &&
+    /(?:\b(?:vostfr|subfrench|truefrench|vff|vfq|tsundere[-_. ]?raws|worldfansub)\b|\bsubsplus\+?)/i.test(candidate.title);
+
+  if (hasForeignOnlySubs) {
+    score -= 250;
+  } else if (hasMultiOrPtBr) {
+    score += 35;
+  }
+
+  // Preferred Audio Language weighting
+  const audioLang = candidate.audioLanguage || parseAudioLanguage(candidate.title);
+  if (options?.preferredLanguage === 'pt-br') {
+    if (audioLang === 'dual') {
+      score += 400;
+    } else if (audioLang === 'dublado') {
+      score += 370;
+    } else if (audioLang === 'multi') {
+      score += 150;
+    } else {
+      score -= 60;
+    }
+  } else if (options?.preferredLanguage === 'original') {
+    if (audioLang === 'original') {
+      score += 150;
+    } else if (audioLang === 'dual') {
+      score += 130;
+    } else if (audioLang === 'multi') {
+      score += 50;
+    } else if (audioLang === 'dublado') {
+      score -= 150;
+    }
   }
 
   // Title Relevance Guard

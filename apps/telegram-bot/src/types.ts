@@ -52,6 +52,8 @@ export interface MdmUser {
 
 export type IntentAction = 'search' | 'status' | 'link' | 'apikey' | 'help' | 'unknown';
 export type MediaType = 'movie' | 'tv_show' | 'anime';
+export type AudioLanguage = 'dual' | 'dublado' | 'multi' | 'original';
+export type PreferredLanguage = 'pt-br' | 'original';
 
 export interface ParsedIntent {
   action: IntentAction;
@@ -60,6 +62,7 @@ export interface ParsedIntent {
   seasonNumber?: number;
   episodeNumber?: number;
   isSeasonPack?: boolean;
+  preferredLanguage?: PreferredLanguage | null;
   arg?: string;
   raw?: string;
   llmOverloaded?: boolean;
@@ -75,6 +78,7 @@ export interface MetadataCandidate {
   overview?: string | null;
   romajiTitle?: string | null;
   englishTitle?: string | null;
+  ptBrTitle?: string | null;
 }
 
 export interface SeriesProgressResult {
@@ -92,6 +96,7 @@ export interface ReleaseCandidate {
   sizeBytes: number;
   seeders: number;
   resolution?: string;
+  audioLanguage?: AudioLanguage;
   score?: number;
 }
 
@@ -99,6 +104,7 @@ export interface SearchReleasesResponse {
   recommendedRelease?: ReleaseCandidate | null;
   releases: ReleaseCandidate[];
   isFutureOrUnreleased?: boolean;
+  requestedLanguageMatched?: boolean;
 }
 
 export interface ReportItem {

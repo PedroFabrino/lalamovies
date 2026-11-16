@@ -94,6 +94,8 @@ export const searchReleasesSchema = z.object({
   episodeNumber: z.number().int().optional().nullable(),
   romajiTitle: z.string().optional().nullable(),
   englishTitle: z.string().optional().nullable(),
+  ptBrTitle: z.string().optional().nullable(),
+  preferredLanguage: z.enum(['pt-br', 'original', 'any']).optional().nullable(),
 });
 
 export const replaceTorrentSchema = z

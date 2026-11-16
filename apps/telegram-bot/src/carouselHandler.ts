@@ -2,6 +2,7 @@ import {
   MetadataCandidate,
   InlineKeyboardMarkup,
   ParsedIntent,
+  PreferredLanguage,
 } from './types';
 import { TelegramBotClient } from './telegramClient';
 import { CallbackStore } from './callbackStore';
@@ -38,7 +39,12 @@ export class CarouselHandler {
     return `🎬 *${candidate.title}*${yearStr}\n*Tipo:* ${typeLabel}\n\n${overview}\n\n📄 _Resultado ${index + 1} de ${total}_`;
   }
 
-  buildKeyboard(token: string, index: number, total: number): InlineKeyboardMarkup {
+  buildKeyboard(
+    token: string,
+    index: number,
+    total: number,
+    preferredLanguage?: PreferredLanguage | null
+  ): InlineKeyboardMarkup {
     const navRow = [];
     if (index > 0) {
       navRow.push({ text: '⬅️ Anterior', callback_data: `c:${token}:prev` });
@@ -51,10 +57,25 @@ export class CarouselHandler {
     if (navRow.length > 0) {
       rows.push(navRow);
     }
-    rows.push([
-      { text: '✅ Selecionar', callback_data: `c:${token}:pick` },
-      { text: '❌ Cancelar', callback_data: `c:${token}:cancel` },
-    ]);
+
+    if (preferredLanguage === 'pt-br') {
+      rows.push([
+        { text: '✅ Baixar (🇧🇷 PT-BR)', callback_data: `c:${token}:pick` },
+        { text: '🇺🇸 Original', callback_data: `c:${token}:pick_orig` },
+      ]);
+    } else if (preferredLanguage === 'original') {
+      rows.push([
+        { text: '✅ Baixar (🇺🇸 Original)', callback_data: `c:${token}:pick` },
+        { text: '🇧🇷 PT-BR / Dual', callback_data: `c:${token}:pick_ptbr` },
+      ]);
+    } else {
+      rows.push([
+        { text: '🇧🇷 PT-BR / Dual', callback_data: `c:${token}:pick_ptbr` },
+        { text: '🇺🇸 Original', callback_data: `c:${token}:pick_orig` },
+      ]);
+    }
+
+    rows.push([{ text: '❌ Cancelar', callback_data: `c:${token}:cancel` }]);
 
     return { inline_keyboard: rows };
   }
@@ -84,7 +105,7 @@ export class CarouselHandler {
     const token = this.callbackStore.save(session);
     const first = candidates[0];
     const caption = this.formatCaption(first, 0, candidates.length);
-    const keyboard = this.buildKeyboard(token, 0, candidates.length);
+    const keyboard = this.buildKeyboard(token, 0, candidates.length, intent.preferredLanguage);
 
     if (first.posterUrl) {
       await this.telegram.sendPhoto(chatId, first.posterUrl, caption, {
@@ -125,8 +146,13 @@ export class CarouselHandler {
       return;
     }
 
-    if (action === 'pick') {
+    if (action === 'pick' || action === 'pick_ptbr' || action === 'pick_orig') {
       const selected = session.candidates[session.currentIndex];
+      if (action === 'pick_ptbr') {
+        session.intent = { ...session.intent, preferredLanguage: 'pt-br' };
+      } else if (action === 'pick_orig') {
+        session.intent = { ...session.intent, preferredLanguage: 'original' };
+      }
       this.callbackStore.delete(token);
       if (typeof this.telegram.deleteMessage === 'function') {
         await this.telegram.deleteMessage(chatId, messageId).catch(() => {});
@@ -149,7 +175,12 @@ export class CarouselHandler {
 
     const current = session.candidates[newIndex];
     const caption = this.formatCaption(current, newIndex, session.candidates.length);
-    const keyboard = this.buildKeyboard(token, newIndex, session.candidates.length);
+    const keyboard = this.buildKeyboard(
+      token,
+      newIndex,
+      session.candidates.length,
+      session.intent.preferredLanguage
+    );
 
     if (current.posterUrl) {
       const mediaEdited = await this.telegram.editMessageMedia(

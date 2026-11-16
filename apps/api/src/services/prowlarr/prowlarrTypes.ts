@@ -2,11 +2,21 @@ import {
   Resolution,
   VideoCodec,
   ReleaseSource,
+  AudioLanguage,
+  PreferredLanguage,
   ScoreOptions,
   ScorableCandidate,
 } from './prowlarrScoring';
 
-export type { Resolution, VideoCodec, ReleaseSource, ScoreOptions, ScorableCandidate };
+export type {
+  Resolution,
+  VideoCodec,
+  ReleaseSource,
+  AudioLanguage,
+  PreferredLanguage,
+  ScoreOptions,
+  ScorableCandidate,
+};
 
 export interface ReleaseCandidate {
   guid: string;
@@ -20,6 +30,7 @@ export interface ReleaseCandidate {
   resolution: Resolution;
   codec: VideoCodec;
   source: ReleaseSource;
+  audioLanguage?: AudioLanguage;
   score: number;
   isLowHealth: boolean;
   isPrivateTracker: boolean;
@@ -36,6 +47,7 @@ export interface SearchReleasesResult {
   isConfigured: boolean;
   isReachable: boolean;
   hasHealthyReleases: boolean;
+  requestedLanguageMatched?: boolean;
   error?: string;
 }
 
@@ -47,7 +59,9 @@ export interface SearchReleasesOptions {
   episodeNumber?: number | null;
   romajiTitle?: string | null;
   englishTitle?: string | null;
+  ptBrTitle?: string | null;
   seasonName?: string | null;
+  preferredLanguage?: PreferredLanguage | null;
 }
 
 export interface IProwlarrService {
@@ -55,7 +69,12 @@ export interface IProwlarrService {
   checkHealth(): Promise<boolean>;
   getIndexerPrivacy(indexerIdOrName: number | string): Promise<boolean>;
   isIndexerPrivate(indexerIdOrName: number | string): boolean;
-  parseReleaseTitle(title: string): { resolution: Resolution; codec: VideoCodec; source: ReleaseSource };
+  parseReleaseTitle(title: string): {
+    resolution: Resolution;
+    codec: VideoCodec;
+    source: ReleaseSource;
+    audioLanguage: AudioLanguage;
+  };
   scoreRelease(
     candidate: Omit<ReleaseCandidate, 'score' | 'isLowHealth'>,
     options?: ScoreOptions

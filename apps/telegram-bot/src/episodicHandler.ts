@@ -69,10 +69,17 @@ export class EpisodicHandler {
       ? `Temporada ${session.seasonNumber} Completa (Season Pack)`
       : `Episódio S${s}E${e}`;
 
+    const langLine = session.intent.preferredLanguage
+      ? `Idioma preferido: *${
+          session.intent.preferredLanguage === 'pt-br' ? '🇧🇷 PT-BR / Dual' : '🇺🇸 Original'
+        }*\n`
+      : '';
+
     return (
       `📺 *Configuração de Episódios*\n\n` +
       `Título: *${session.candidate.title}*\n` +
       `Seleção atual: *${target}*\n` +
+      langLine +
       `Acompanhar novos episódios: *${session.watchNext ? 'Ativado' : 'Desativado'}*\n\n` +
       `Selecione o formato desejado e confirme o download:`
     );

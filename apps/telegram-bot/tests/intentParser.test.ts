@@ -324,5 +324,40 @@ describe('IntentParser', () => {
       expect(intent.mediaType).toBe('tv_show');
       expect(intent.episodeNumber).toBe(5);
     });
+
+    it('extracts pt-br preferredLanguage and cleans modifiers from natural messages and slash commands', async () => {
+      const parser = new IntentParser();
+      const natural = await parser.parseIntent('baixe Cinderela em ptbr', null, false);
+      expect(natural.title).toBe('Cinderela');
+      expect(natural.preferredLanguage).toBe('pt-br');
+
+      const dubbed = await parser.parseIntent('quero o filme Oppenheimer dublado', null, false);
+      expect(dubbed.title).toBe('Oppenheimer');
+      expect(dubbed.mediaType).toBe('movie');
+      expect(dubbed.preferredLanguage).toBe('pt-br');
+
+      const dual = await parser.parseIntent('/baixar Shrek dual audio', null, false);
+      expect(dual.title).toBe('Shrek');
+      expect(dual.preferredLanguage).toBe('pt-br');
+
+      const movieCmd = parser.parseDeterministicSlashCommand('/filme Cinderela em português');
+      expect(movieCmd?.title).toBe('Cinderela');
+      expect(movieCmd?.preferredLanguage).toBe('pt-br');
+    });
+
+    it('extracts original preferredLanguage for legendado/original while leaving unrelated titles intact', async () => {
+      const parser = new IntentParser();
+      const leg = await parser.parseIntent('baixe Oppenheimer legendado', null, false);
+      expect(leg.title).toBe('Oppenheimer');
+      expect(leg.preferredLanguage).toBe('original');
+
+      const orig = await parser.parseIntent('quero Cinderella áudio original', null, false);
+      expect(orig.title).toBe('Cinderella');
+      expect(orig.preferredLanguage).toBe('original');
+
+      const plain = await parser.parseIntent('Original Sin', null, false);
+      expect(plain.title).toBe('Original Sin');
+      expect(plain.preferredLanguage).toBeUndefined();
+    });
   });
 });

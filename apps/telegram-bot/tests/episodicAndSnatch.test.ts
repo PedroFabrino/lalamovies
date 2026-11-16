@@ -320,5 +320,76 @@ describe('EpisodicHandler & SnatchHandler', () => {
       expect(newReq.downloadUrl).toBe(releases[1].downloadUrl);
       expect(newReq.resolution).toBe('4K');
     });
+
+    it('passes preferredLanguage and ptBrTitle, renders audio badges, and shows PT-BR fallback warning', async () => {
+      const ptCandidate: MetadataCandidate = {
+        id: 11224,
+        title: 'Cinderella',
+        ptBrTitle: 'Cinderela',
+        mediaType: 'movie',
+        year: 1950,
+      };
+      (apiClientMock.searchReleases as any).mockResolvedValueOnce({
+        recommendedRelease: {
+          title: 'Cinderella.1950.1080p.BluRay.x264',
+          downloadUrl: 'magnet:?xt=orig',
+          indexer: '1337x',
+          sizeBytes: 2.5 * 1024 * 1024 * 1024,
+          seeders: 20,
+          resolution: '1080p',
+          audioLanguage: 'original',
+        },
+        releases: [
+          {
+            title: 'Cinderella.1950.1080p.BluRay.x264',
+            downloadUrl: 'magnet:?xt=orig',
+            indexer: '1337x',
+            sizeBytes: 2.5 * 1024 * 1024 * 1024,
+            seeders: 20,
+            resolution: '1080p',
+            audioLanguage: 'original',
+          },
+          {
+            title: 'Cinderela.1950.1080p.DUAL-XaR.mkv',
+            downloadUrl: 'magnet:?xt=dual',
+            indexer: 'BJ-Share',
+            sizeBytes: 2.6 * 1024 * 1024 * 1024,
+            seeders: 5,
+            resolution: '1080p',
+            audioLanguage: 'dual',
+          },
+        ],
+        isFutureOrUnreleased: false,
+        requestedLanguageMatched: false,
+      });
+
+      await snatchHandler.executeSnatch({
+        chatId: 'chat-1',
+        userId: 'user-1',
+        candidate: ptCandidate,
+        preferredLanguage: 'pt-br',
+      });
+
+      expect(apiClientMock.searchReleases).toHaveBeenCalledWith(
+        'user-1',
+        expect.objectContaining({
+          title: 'Cinderella',
+          ptBrTitle: 'Cinderela',
+          preferredLanguage: 'pt-br',
+        })
+      );
+
+      const [, , cardText, options] = (telegramMock.editMessageText as any).mock.calls[0];
+      expect(cardText).toContain('Áudio:* 🇺🇸 Original');
+      expect(cardText).toContain('Nenhum release dublado/dual encontrado');
+
+      // Open override menu and verify badges on buttons
+      const callbackData: string = options.replyMarkup.inline_keyboard[0][0].callback_data;
+      const token = callbackData.split(':')[1];
+      await snatchHandler.handleReleaseCallback('chat-1', 10, 'menu', token);
+      const [, , , menuOpts] = (telegramMock.editMessageText as any).mock.calls[1];
+      expect(menuOpts.replyMarkup.inline_keyboard[0][0].text).toContain('🇺🇸 Original');
+      expect(menuOpts.replyMarkup.inline_keyboard[1][0].text).toContain('🇧🇷 Dual');
+    });
   });
 });

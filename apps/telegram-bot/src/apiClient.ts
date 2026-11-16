@@ -5,6 +5,7 @@ import {
   SearchReleasesResponse,
   ReleaseCandidate,
   MediaType,
+  PreferredLanguage,
   UserReportResponse,
 } from './types';
 
@@ -136,6 +137,7 @@ export class MdmApiClient {
         overview: c.overview ?? null,
         romajiTitle: c.romajiTitle ?? null,
         englishTitle: c.englishTitle ?? null,
+        ptBrTitle: c.ptBrTitle ?? null,
       }));
     } catch {
       return [];
@@ -213,6 +215,8 @@ export class MdmApiClient {
       isSeasonPack?: boolean;
       romajiTitle?: string | null;
       englishTitle?: string | null;
+      ptBrTitle?: string | null;
+      preferredLanguage?: PreferredLanguage | null;
     }
   ): Promise<SearchReleasesResponse> {
     try {
@@ -228,6 +232,7 @@ export class MdmApiClient {
         candidates?: ReleaseCandidate[];
         releases?: ReleaseCandidate[];
         totalFound?: number;
+        requestedLanguageMatched?: boolean;
       };
       const candidateList: ReleaseCandidate[] = (data.candidates || data.releases || []).map((c) => ({
         ...c,
@@ -242,6 +247,7 @@ export class MdmApiClient {
         recommendedRelease: recommended,
         releases: candidateList,
         isFutureOrUnreleased: candidateList.length === 0,
+        requestedLanguageMatched: data.requestedLanguageMatched,
       };
     } catch {
       return { releases: [] };

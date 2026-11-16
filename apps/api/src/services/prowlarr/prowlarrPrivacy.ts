@@ -76,4 +76,28 @@ export class IndexerPrivacyCache {
     }
     return false;
   }
+
+  async refreshIfNeeded(prowlarrUrl: string, apiKey: string): Promise<void> {
+    if (!this.isExpired() || !apiKey) return;
+    try {
+      const response = await fetch(`${prowlarrUrl}/api/v1/indexer`, {
+        headers: { 'X-Api-Key': apiKey, Accept: 'application/json' },
+      });
+      if (!response.ok) return;
+      const indexers = (await response.json()) as Array<{
+        id?: number;
+        name?: string;
+        privacy?: string;
+      }>;
+      this.clear();
+      for (const idx of indexers) {
+        const isPrivate = idx.privacy !== 'public';
+        if (idx.id !== undefined) this.set(idx.id, isPrivate);
+        if (idx.name) this.set(idx.name.toLowerCase().trim(), isPrivate);
+      }
+      this.setFreshExpires();
+    } catch {
+      // Non-blocking fallback
+    }
+  }
 }

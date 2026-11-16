@@ -326,4 +326,36 @@ describe('MessageHandler', () => {
       '⚠️ Estamos com alta demanda em nossos modelos de IA, tente novamente em alguns instantes.'
     );
   });
+
+  it('forwards preferredLanguage from carousel selection to executeSnatch and episodic flow', async () => {
+    const token = callbackStore.save({
+      chatId: 12345,
+      userId: 'u1',
+      candidates: [{ id: 11224, title: 'Cinderella', ptBrTitle: 'Cinderela', mediaType: 'movie', year: 1950 }],
+      currentIndex: 0,
+      intent: { action: 'search', title: 'Cinderella', preferredLanguage: 'pt-br' },
+    });
+
+    (carouselMock.handleCarouselCallback as any).mockImplementationOnce(
+      async (_chatId: any, _msgId: any, action: string, _tok: string, onSelect: any) => {
+        const s = callbackStore.get<any>(token);
+        if (action === 'pick_ptbr') s.intent.preferredLanguage = 'pt-br';
+        await onSelect(s, s.candidates[0]);
+      }
+    );
+
+    await messageHandler.handleCallbackQuery({
+      id: 'cb-lang',
+      data: `c:${token}:pick_ptbr`,
+      message: { message_id: 22, chat: { id: 12345, type: 'private' } },
+    } as any);
+
+    expect(snatchMock.executeSnatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: 12345,
+        userId: 'u1',
+        preferredLanguage: 'pt-br',
+      })
+    );
+  });
 });

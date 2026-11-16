@@ -1,4 +1,44 @@
-import { ParsedIntent, MediaType } from './types';
+import { ParsedIntent, MediaType, PreferredLanguage } from './types';
+
+const PT_BR_LANG_RE =
+  /(?:^|\s|[,(])(?:(?:com|no|em)\s+)?(?:(?:vers[aã]o|[aá]udio)\s+(?:em\s+)?)?(?:pt[-_. ]?br|ptbr|portugu[eê]s(?:\s+brasileiro)?|dublad[oa]s?|dual(?:[-_. /]?[aá]udio)?|[aá]udio\s+duplo|dub|nacional)\b\)?/gi;
+const ORIG_LANG_RE =
+  /(?:^|\s|[,(])(?:(?:com|no|em)\s+)?(?:(?:vers[aã]o|[aá]udio)\s+(?:em\s+)?)?(?:legendad[oa]s?|[aá]udio\s+original|vers[aã]o\s+original|em\s+ingl[eê]s|subtitled|leg)\b\)?/gi;
+const TRAILING_ORIG_RE = /(?:\s+|[-–—,]\s*)(?:(?:em|com)\s+)?(?:original|ingl[eê]s|english)\s*\)?$/i;
+
+/** Extract preferred audio language modifiers and strip them cleanly from media title text. */
+export function extractLanguagePreference(input: string): {
+  cleanedTitle: string;
+  preferredLanguage?: PreferredLanguage;
+} {
+  let working = input.trim();
+  let preferredLanguage: PreferredLanguage | undefined;
+
+  PT_BR_LANG_RE.lastIndex = 0;
+  ORIG_LANG_RE.lastIndex = 0;
+
+  if (PT_BR_LANG_RE.test(working)) {
+    preferredLanguage = 'pt-br';
+    PT_BR_LANG_RE.lastIndex = 0;
+    working = working.replace(PT_BR_LANG_RE, ' ');
+  } else if (ORIG_LANG_RE.test(working)) {
+    preferredLanguage = 'original';
+    ORIG_LANG_RE.lastIndex = 0;
+    working = working.replace(ORIG_LANG_RE, ' ');
+  } else if (TRAILING_ORIG_RE.test(working)) {
+    preferredLanguage = 'original';
+    working = working.replace(TRAILING_ORIG_RE, ' ');
+  }
+
+  if (preferredLanguage) {
+    working = working
+      .replace(/\s+/g, ' ')
+      .replace(/^[-–—:\s,]+|[-–—:\s,]+$/g, '')
+      .trim();
+  }
+
+  return { cleanedTitle: working || input.trim(), preferredLanguage };
+}
 
 export const ORDINAL_MAP: Record<string, number> = {
   primeira: 1, '1ª': 1, '1a': 1, primeiro: 1, first: 1,
@@ -18,7 +58,8 @@ export function extractEpisodicInfo(
   defaultMediaType?: MediaType,
   rawText?: string
 ): ParsedIntent {
-  let title = titleInput.trim();
+  const langExtract = extractLanguagePreference(titleInput);
+  let title = langExtract.cleanedTitle;
   let seasonNumber: number | undefined;
   let episodeNumber: number | undefined;
   let isSeasonPack = false;
@@ -94,6 +135,7 @@ export function extractEpisodicInfo(
     seasonNumber,
     episodeNumber,
     isSeasonPack,
+    preferredLanguage: langExtract.preferredLanguage,
     raw: rawText || titleInput,
   };
 }
@@ -106,7 +148,7 @@ export function heuristicFallback(text: string): ParsedIntent {
 
   // 2. Strip conversational verbs and intent phrases:
   cleaned = cleaned.replace(
-    /^(?:baixa|baixe|baixar|baixem|pega|pegue|pegar|puxa|puxe|puxar|busca|busque|buscar|procura|procure|procurar|pesquisa|pesquise|pesquisar|encontra|encontre|encontrar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|quero\s+(?:ver|assistir|baixar)?|gostaria\s+de\s+(?:ver|assistir|baixar)?|fa[çc]a\s+o\s+download(?:\s+d[aeo]s?)?|faz\s+o\s+download(?:\s+d[aeo]s?)?|download(?:\s+d[aeo]s?)?|get)\s*(?:a[ií]|pra\s+mim|para\s+mim)?\s+/i,
+    /^(?:baixa|baixe|baixar|baixem|pega|pegue|pegar|puxa|puxe|puxar|busca|busque|buscar|procura|procure|procurar|pesquisa|pesquise|pesquisar|encontra|encontre|encontrar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|quero(?:\s+(?:ver|assistir|baixar))?|gostaria\s+de\s+(?:ver|assistir|baixar)?|fa[çc]a\s+o\s+download(?:\s+d[aeo]s?)?|faz\s+o\s+download(?:\s+d[aeo]s?)?|download(?:\s+d[aeo]s?)?|get)\s*(?:a[ií]|pra\s+mim|para\s+mim)?\s+/i,
     ''
   );
 

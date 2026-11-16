@@ -1,4 +1,8 @@
 import { cleanTorrentTitle } from '../utils/torrentTitleCleaner';
+import { fetchAniListCandidates } from './metadata/anilistClient';
+import { rankMetadataCandidates } from './metadata/rankCandidates';
+
+export { rankMetadataCandidates };
 
 export interface MetadataCandidate {
   id: string;
@@ -10,6 +14,7 @@ export interface MetadataCandidate {
   overview: string | null;
   romajiTitle?: string | null;
   englishTitle?: string | null;
+  ptBrTitle?: string | null;
   rating?: number | null;
 }
 
@@ -43,74 +48,12 @@ export interface IMetadataService {
     mediaType: 'movie' | 'tv_show' | 'anime' | 'private',
     opts?: MetadataSearchOptions
   ): Promise<MetadataCandidate[]>;
-}
-
-export function rankMetadataCandidates<T extends { title: string; year: number | null; romajiTitle?: string | null; englishTitle?: string | null }>(
-  candidates: T[],
-  targetTitle: string,
-  targetYear?: number | null
-): T[] {
-  if (candidates.length <= 1) return candidates;
-
-  const normalize = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/['’".,_\-:]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-  const normTarget = normalize(targetTitle);
-
-  return [...candidates].sort((a, b) => {
-    let scoreA = 0;
-    let scoreB = 0;
-
-    const normA = normalize(a.title);
-    const normB = normalize(b.title);
-    const romajiA = a.romajiTitle ? normalize(a.romajiTitle) : '';
-    const romajiB = b.romajiTitle ? normalize(b.romajiTitle) : '';
-    const engA = a.englishTitle ? normalize(a.englishTitle) : '';
-    const engB = b.englishTitle ? normalize(b.englishTitle) : '';
-
-    // Exact title match: +100
-    if (normA === normTarget || romajiA === normTarget || engA === normTarget) scoreA += 100;
-    if (normB === normTarget || romajiB === normTarget || engB === normTarget) scoreB += 100;
-
-    // Substring / prefix match
-    if (normA !== normTarget && romajiA !== normTarget && engA !== normTarget) {
-      if (normA.startsWith(normTarget) || normTarget.startsWith(normA)) scoreA += 30;
-      else if (normA.includes(normTarget) || normTarget.includes(normA)) scoreA += 15;
-    }
-    if (normB !== normTarget && romajiB !== normTarget && engB !== normTarget) {
-      if (normB.startsWith(normTarget) || normTarget.startsWith(normB)) scoreB += 30;
-      else if (normB.includes(normTarget) || normTarget.includes(normB)) scoreB += 15;
-    }
-
-    // Word count penalty: extra words reduce match confidence
-    const wordsTarget = normTarget.split(' ').filter(Boolean).length;
-    const wordsA = normA.split(' ').filter(Boolean).length;
-    const wordsB = normB.split(' ').filter(Boolean).length;
-    scoreA -= Math.abs(wordsA - wordsTarget) * 5;
-    scoreB -= Math.abs(wordsB - wordsTarget) * 5;
-
-    // Year matching
-    if (targetYear !== undefined && targetYear !== null) {
-      if (a.year !== null) {
-        const diffA = Math.abs(a.year - targetYear);
-        if (diffA === 0) scoreA += 100;
-        else if (diffA === 1) scoreA += 50;
-        else scoreA -= diffA * 15;
-      }
-      if (b.year !== null) {
-        const diffB = Math.abs(b.year - targetYear);
-        if (diffB === 0) scoreB += 100;
-        else if (diffB === 1) scoreB += 50;
-        else scoreB -= diffB * 15;
-      }
-    }
-
-    return scoreB - scoreA;
-  });
+  enrichPtBrTitles?(
+    candidates: MetadataCandidate[],
+    mediaType: 'movie' | 'tv_show' | 'anime' | 'private',
+    query: string,
+    apiKey?: string
+  ): Promise<MetadataCandidate[]>;
 }
 
 export abstract class BaseMetadataService implements IMetadataService {
@@ -334,124 +277,62 @@ export class MetadataService extends BaseMetadataService {
     return rankMetadataCandidates(candidates, query, year);
   }
 
-  async searchAniList(query: string, year?: number | null): Promise<MetadataCandidate[]> {
-    const graphqlQuery = `
-      query ($search: String) {
-        Page(page: 1, perPage: 5) {
-          media(search: $search, type: ANIME, sort: SEARCH_MATCH) {
-            id
-            title {
-              english
-              romaji
-              native
+  /** Enrich TMDB candidates with localized pt-BR titles via non-blocking lookup. */
+  async enrichPtBrTitles(
+    candidates: MetadataCandidate[],
+    mediaType: 'movie' | 'tv_show' | 'anime' | 'private',
+    query: string,
+    apiKey?: string
+  ): Promise<MetadataCandidate[]> {
+    if (candidates.length === 0 || !candidates.some((c) => c.source === 'tmdb')) {
+      return candidates;
+    }
+
+    const key = apiKey || this.defaultTmdbKey || process.env.TMDB_API_KEY;
+    if (!key) return candidates;
+
+    const endpoints: Array<'movie' | 'tv'> =
+      mediaType === 'movie'
+        ? ['movie']
+        : mediaType === 'tv_show'
+        ? ['tv']
+        : mediaType === 'anime'
+        ? ['tv', 'movie']
+        : ['movie', 'tv'];
+
+    const ptBrMap = new Map<string, string>();
+    await Promise.all(
+      endpoints.map(async (endpoint) => {
+        try {
+          const url = `https://api.themoviedb.org/3/search/${endpoint}?api_key=${encodeURIComponent(
+            key
+          )}&query=${encodeURIComponent(query)}&language=pt-BR&include_adult=false`;
+          const response = await fetch(url, { headers: { Accept: 'application/json' } });
+          if (!response.ok) return;
+          const data = (await response.json()) as {
+            results?: Array<{ id: number; title?: string; name?: string }>;
+          };
+          for (const item of data.results || []) {
+            const localized = item.title || item.name;
+            if (localized) {
+              ptBrMap.set(String(item.id), localized);
             }
-            startDate {
-              year
-              month
-              day
-            }
-            coverImage {
-              large
-              medium
-            }
-            description
-            averageScore
           }
+        } catch {
+          // Non-blocking fallback when PT-BR lookup fails
         }
-      }
-    `;
+      })
+    );
 
-    let response: Response;
-    try {
-      response = await fetch('https://graphql.anilist.co', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          query: graphqlQuery,
-          variables: { search: query },
-        }),
-      });
-    } catch (err) {
-      throw new MetadataApiError(`Failed to connect to AniList API: ${(err as Error).message}`, 502);
-    }
+    if (ptBrMap.size === 0) return candidates;
 
-    if (!response.ok) {
-      throw new MetadataApiError(`AniList API returned HTTP ${response.status}`, 502);
-    }
-
-    const data = (await response.json()) as {
-      data?: {
-        Page?: {
-          media?: Array<{
-            id: number;
-            title?: {
-              english?: string;
-              romaji?: string;
-              native?: string;
-            };
-            startDate?: {
-              year?: number;
-              month?: number;
-              day?: number;
-            };
-            coverImage?: {
-              large?: string;
-              medium?: string;
-            };
-            description?: string;
-            averageScore?: number;
-          }>;
-        };
-      };
-      errors?: Array<{ message: string }>;
-    };
-
-    if (data.errors && data.errors.length > 0) {
-      throw new MetadataApiError(`AniList GraphQL error: ${data.errors[0].message}`, 502);
-    }
-
-    const mediaList = data.data?.Page?.media || [];
-
-    const candidates: MetadataCandidate[] = mediaList.slice(0, 5).map((item) => {
-      const title =
-        item.title?.english || item.title?.romaji || item.title?.native || 'Unknown Anime';
-      const parsedYear = item.startDate?.year ?? null;
-      const posterUrl = item.coverImage?.large || item.coverImage?.medium || null;
-      let overview = item.description || null;
-      if (overview) {
-        // Strip HTML tags commonly returned by AniList
-        overview = overview.replace(/<[^>]*>/g, '').trim();
-      }
-      const rating =
-        typeof item.averageScore === 'number' && item.averageScore > 0
-          ? Math.round((item.averageScore / 10) * 10) / 10
-          : null;
-
-      let releaseDate: string | null = null;
-      if (item.startDate?.year) {
-        const y = String(item.startDate.year);
-        const m = item.startDate.month ? String(item.startDate.month).padStart(2, '0') : '01';
-        const d = item.startDate.day ? String(item.startDate.day).padStart(2, '0') : '01';
-        releaseDate = `${y}-${m}-${d}`;
-      }
-
-      return {
-        id: String(item.id),
-        source: 'anilist',
-        title,
-        year: parsedYear,
-        releaseDate,
-        posterUrl,
-        overview,
-        romajiTitle: item.title?.romaji || null,
-        englishTitle: item.title?.english || null,
-        rating,
-      };
+    return candidates.map((c) => {
+      if (c.source !== 'tmdb') return c;
+      return { ...c, ptBrTitle: ptBrMap.get(String(c.id)) || c.ptBrTitle || null };
     });
+  }
 
-    return rankMetadataCandidates(candidates, query, year);
+  async searchAniList(query: string, year?: number | null): Promise<MetadataCandidate[]> {
+    return fetchAniListCandidates(query, year);
   }
 }

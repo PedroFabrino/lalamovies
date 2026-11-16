@@ -1,6 +1,7 @@
 import {
   MetadataCandidate,
   ReleaseCandidate,
+  PreferredLanguage,
   InlineKeyboardMarkup,
 } from './types';
 import { TelegramBotClient } from './telegramClient';
@@ -11,7 +12,11 @@ import {
   formatBytes,
   formatMediaSubtitle,
   formatConfirmationCard,
+  formatReleaseButtonText,
 } from './snatchFormatters';
+import { WaitlistSession, processWaitlistCallback } from './waitlistCallbackHandler';
+
+export type { WaitlistSession };
 
 export interface SnatchParams {
   chatId: number | string;
@@ -21,6 +26,7 @@ export interface SnatchParams {
   episodeNumber?: number;
   isSeasonPack?: boolean;
   watchNext?: boolean;
+  preferredLanguage?: PreferredLanguage | null;
 }
 
 export interface SnatchSession {
@@ -28,17 +34,8 @@ export interface SnatchSession {
   userId: string;
   params: SnatchParams;
   releases: ReleaseCandidate[];
+  requestedLanguageMatched?: boolean;
   activeRequestId?: string;
-}
-
-export interface WaitlistSession {
-  chatId: number | string;
-  userId: string;
-  candidate: MetadataCandidate;
-  seasonNumber?: number;
-  episodeNumber?: number;
-  isSeasonPack?: boolean;
-  watchNext?: boolean;
 }
 
 export class SnatchHandler {
@@ -67,13 +64,26 @@ export class SnatchHandler {
     seasonNumber?: number,
     episodeNumber?: number,
     isSeasonPack?: boolean,
-    watchNext?: boolean
+    watchNext?: boolean,
+    preferredLanguage?: PreferredLanguage | null,
+    requestedLanguageMatched?: boolean
   ): string {
-    return formatConfirmationCard(candidate, release, seasonNumber, episodeNumber, isSeasonPack, watchNext);
+    return formatConfirmationCard(
+      candidate,
+      release,
+      seasonNumber,
+      episodeNumber,
+      isSeasonPack,
+      watchNext,
+      preferredLanguage,
+      requestedLanguageMatched
+    );
   }
 
   async executeSnatch(params: SnatchParams): Promise<void> {
-    const { chatId, userId, candidate, seasonNumber, episodeNumber, isSeasonPack } = params;
+    const {
+      chatId, userId, candidate, seasonNumber, episodeNumber, isSeasonPack, preferredLanguage,
+    } = params;
 
     const waitMsg = await this.telegram.sendMessage(
       chatId,
@@ -89,6 +99,8 @@ export class SnatchHandler {
       isSeasonPack,
       romajiTitle: candidate.romajiTitle,
       englishTitle: candidate.englishTitle,
+      ...(candidate.ptBrTitle !== undefined ? { ptBrTitle: candidate.ptBrTitle } : {}),
+      ...(preferredLanguage !== undefined ? { preferredLanguage } : {}),
     });
 
     if (searchRes.isFutureOrUnreleased || searchRes.releases.length === 0) {
@@ -177,6 +189,7 @@ export class SnatchHandler {
       userId,
       params,
       releases: searchRes.releases,
+      requestedLanguageMatched: searchRes.requestedLanguageMatched,
       activeRequestId: createRes.id,
     };
     const token = this.callbackStore.save(session);
@@ -187,7 +200,9 @@ export class SnatchHandler {
       seasonNumber,
       episodeNumber,
       isSeasonPack,
-      params.watchNext
+      params.watchNext,
+      preferredLanguage,
+      searchRes.requestedLanguageMatched
     );
 
     const keyboard: InlineKeyboardMarkup = {
@@ -237,11 +252,9 @@ export class SnatchHandler {
 
       for (let i = 0; i < topReleases.length; i++) {
         const rel = topReleases[i];
-        const res = rel.resolution || 'Auto';
-        const size = this.formatBytes(rel.sizeBytes);
         keyboardRows.push([
           {
-            text: `${res} • ${size} • S:${rel.seeders} (${rel.indexer})`,
+            text: formatReleaseButtonText(rel),
             callback_data: `r:${token}:pick_${i}`,
           },
         ]);
@@ -264,7 +277,10 @@ export class SnatchHandler {
         selectedRelease,
         session.params.seasonNumber,
         session.params.episodeNumber,
-        session.params.isSeasonPack
+        session.params.isSeasonPack,
+        session.params.watchNext,
+        session.params.preferredLanguage,
+        session.requestedLanguageMatched
       );
       await this.telegram.editMessageText(chatId, messageId, cardText, {
         replyMarkup: {
@@ -329,58 +345,15 @@ export class SnatchHandler {
     action: string,
     token: string
   ): Promise<void> {
-    const session = this.callbackStore.get<WaitlistSession>(token);
-    if (!session) {
-      await this.telegram.editMessageText(chatId, messageId, '⚠️ Sessão da waitlist expirada.');
-      return;
-    }
-
-    if (action === 'cancel') {
-      this.callbackStore.delete(token);
-      await this.telegram.editMessageText(
-        chatId,
-        messageId,
-        `❌ *Operação cancelada.*\nO item não foi adicionado à waitlist.`
-      );
-      return;
-    }
-
-    if (action === 'confirm') {
-      const waitlistRes = await this.apiClient.createWaitlist(session.userId, {
-        title: session.candidate.title,
-        mediaType: session.candidate.mediaType,
-        metadataId: String(session.candidate.id),
-        metadataSource: 'tmdb',
-        posterUrl: session.candidate.posterUrl,
-        year: session.candidate.year,
-        seasonNumber: session.seasonNumber,
-        targetEpisode: session.isSeasonPack ? undefined : session.episodeNumber,
-        waitlistNextSeason: session.watchNext,
-      });
-
-      this.callbackStore.delete(token);
-
-      if (waitlistRes.ok) {
-        const subTitle = this.formatMediaSubtitle(
-          session.seasonNumber,
-          session.episodeNumber,
-          session.isSeasonPack
-        );
-        await this.telegram.editMessageText(
-          chatId,
-          messageId,
-          `⏳ *Adicionado à Waitlist!*\n\n` +
-            `*${session.candidate.title}${subTitle}*\n\n` +
-            `O MDM monitorará automaticamente e iniciará o download assim que um release compatível for publicado.`
-        );
-      } else {
-        await this.telegram.editMessageText(
-          chatId,
-          messageId,
-          `❌ Não foi possível adicionar à waitlist: ${waitlistRes.message || 'Erro desconhecido'}`
-        );
-      }
-    }
+    await processWaitlistCallback({
+      telegram: this.telegram,
+      apiClient: this.apiClient,
+      callbackStore: this.callbackStore,
+      chatId,
+      messageId,
+      action,
+      token,
+    });
   }
 }
 

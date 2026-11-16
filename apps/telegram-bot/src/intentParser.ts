@@ -1,5 +1,5 @@
-import { ParsedIntent, MediaType } from './types';
-import { extractEpisodicInfo, heuristicFallback } from './heuristicParser';
+import { ParsedIntent, MediaType, PreferredLanguage } from './types';
+import { extractEpisodicInfo, extractLanguagePreference, heuristicFallback } from './heuristicParser';
 
 export interface IntentParserOptions {
   globalGeminiApiKey?: string;
@@ -42,7 +42,8 @@ export class IntentParser {
     }
 
     if (cmd === '/filme') {
-      return { action: 'search', mediaType: 'movie', title: rest, raw: text };
+      const { cleanedTitle, preferredLanguage } = extractLanguagePreference(rest);
+      return { action: 'search', mediaType: 'movie', title: cleanedTitle, preferredLanguage, raw: text };
     }
 
     if (cmd === '/serie') {
@@ -119,9 +120,11 @@ Return ONLY valid JSON matching this schema:
   "mediaType": "movie" | "tv_show" | "anime" | null,
   "seasonNumber": number | null,
   "episodeNumber": number | null,
-  "isSeasonPack": boolean
+  "isSeasonPack": boolean,
+  "preferredLanguage": "pt-br" | "original" | null
 }
-Clean the title of words like "baixe", "quero", "download", "por favor". If the user is greeting or asking for instructions, action is "help".`;
+Set preferredLanguage to "pt-br" if user asks for ptbr/pt-br/dublado/dual/português/nacional, "original" if user asks for legendado/áudio original/em inglês, or null otherwise.
+Clean the title of words like "baixe", "quero", "download", "por favor", and language modifiers ("em ptbr", "dublado", "dual", "legendado"). If the user is greeting or asking for instructions, action is "help".`;
 
     const candidateModels = Array.from(
       new Set([
@@ -168,16 +171,7 @@ Clean the title of words like "baixe", "quero", "download", "por favor". If the 
         if (!rawJson) continue;
 
         const parsed = JSON.parse(rawJson);
-        return {
-          action: parsed.action || 'search',
-          title: parsed.title || undefined,
-          mediaType: parsed.mediaType || undefined,
-          seasonNumber: typeof parsed.seasonNumber === 'number' ? parsed.seasonNumber : undefined,
-          episodeNumber: typeof parsed.episodeNumber === 'number' ? parsed.episodeNumber : undefined,
-          isSeasonPack: Boolean(parsed.isSeasonPack),
-          raw: prompt,
-          llmProvider: 'gemini',
-        };
+        return this.normalizeLlmIntent(parsed, prompt, 'gemini');
       } catch (err) {
         console.warn(`[IntentParser] Error with model ${model}:`, err);
         continue;
@@ -185,6 +179,32 @@ Clean the title of words like "baixe", "quero", "download", "por favor". If the 
     }
 
     return null;
+  }
+
+  private normalizeLlmIntent(
+    parsed: Record<string, any>,
+    prompt: string,
+    llmProvider: 'gemini' | 'omniroute'
+  ): ParsedIntent {
+    const rawTitle = typeof parsed.title === 'string' ? parsed.title : undefined;
+    const promptLang = extractLanguagePreference(prompt).preferredLanguage;
+    const titleLang = rawTitle ? extractLanguagePreference(rawTitle) : undefined;
+    const explicitLang: PreferredLanguage | undefined =
+      parsed.preferredLanguage === 'pt-br' || parsed.preferredLanguage === 'original'
+        ? parsed.preferredLanguage
+        : titleLang?.preferredLanguage || promptLang;
+
+    return {
+      action: parsed.action || 'search',
+      title: titleLang ? titleLang.cleanedTitle : rawTitle,
+      mediaType: parsed.mediaType || undefined,
+      seasonNumber: typeof parsed.seasonNumber === 'number' ? parsed.seasonNumber : undefined,
+      episodeNumber: typeof parsed.episodeNumber === 'number' ? parsed.episodeNumber : undefined,
+      isSeasonPack: Boolean(parsed.isSeasonPack),
+      preferredLanguage: explicitLang ?? null,
+      raw: prompt,
+      llmProvider,
+    };
   }
 
   private async callOmniRouteFallback(prompt: string): Promise<ParsedIntent | null> {
@@ -196,9 +216,11 @@ Return ONLY valid JSON matching this schema:
   "mediaType": "movie" | "tv_show" | "anime" | null,
   "seasonNumber": number | null,
   "episodeNumber": number | null,
-  "isSeasonPack": boolean
+  "isSeasonPack": boolean,
+  "preferredLanguage": "pt-br" | "original" | null
 }
-Clean the title of words like "baixe", "quero", "download", "por favor". If the user is greeting or asking for instructions, action is "help".`;
+Set preferredLanguage to "pt-br" if user asks for ptbr/pt-br/dublado/dual/português/nacional, "original" if user asks for legendado/áudio original/em inglês, or null otherwise.
+Clean the title of words like "baixe", "quero", "download", "por favor", and language modifiers ("em ptbr", "dublado", "dual", "legendado"). If the user is greeting or asking for instructions, action is "help".`;
 
     const candidateUrls = Array.from(
       new Set(
@@ -257,16 +279,7 @@ Clean the title of words like "baixe", "quero", "download", "por favor". If the 
           }
 
           const parsed = JSON.parse(raw);
-          return {
-            action: parsed.action || 'search',
-            title: parsed.title || undefined,
-            mediaType: parsed.mediaType || undefined,
-            seasonNumber: typeof parsed.seasonNumber === 'number' ? parsed.seasonNumber : undefined,
-            episodeNumber: typeof parsed.episodeNumber === 'number' ? parsed.episodeNumber : undefined,
-            isSeasonPack: Boolean(parsed.isSeasonPack),
-            raw: prompt,
-            llmProvider: 'omniroute',
-          };
+          return this.normalizeLlmIntent(parsed, prompt, 'omniroute');
         } catch {
           continue;
         }

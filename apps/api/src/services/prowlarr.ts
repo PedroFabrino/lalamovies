@@ -1,9 +1,11 @@
-import { isPreferredIndexer, isQualifiedPreferred } from '../utils/preferredIndexer';
+import { isQualifiedPreferred } from '../utils/preferredIndexer';
 import { buildSeriesSearchQueries, hasCjkCharacters } from '../utils/seriesQueryBuilder';
 import {
-  Resolution, VideoCodec, ReleaseSource, ScoreOptions, formatBytes, parseReleaseTitle, scoreRelease, ScorableCandidate,
+  Resolution, VideoCodec, ReleaseSource, AudioLanguage, PreferredLanguage,
+  ScoreOptions, formatBytes, parseReleaseTitle, parseAudioLanguage, scoreRelease, ScorableCandidate,
 } from './prowlarr/prowlarrScoring';
 import { hasPasskey, isKnownPrivateIndexer, IndexerPrivacyCache } from './prowlarr/prowlarrPrivacy';
+import { executeProwlarrSearch } from './prowlarr/prowlarrClient';
 import {
   ReleaseCandidate, SearchReleasesResult, SearchReleasesOptions, IProwlarrService,
   PreferredIndexerCookieStatus, PreferredIndexerCookieResult,
@@ -13,11 +15,11 @@ import {
 } from './prowlarr/prowlarrCookie';
 
 export type {
-  Resolution, VideoCodec, ReleaseSource, ScoreOptions, ScorableCandidate,
-  ReleaseCandidate, SearchReleasesResult, SearchReleasesOptions, IProwlarrService,
-  PreferredIndexerCookieStatus, PreferredIndexerCookieResult,
+  Resolution, VideoCodec, ReleaseSource, AudioLanguage, PreferredLanguage,
+  ScoreOptions, ScorableCandidate, ReleaseCandidate, SearchReleasesResult,
+  SearchReleasesOptions, IProwlarrService, PreferredIndexerCookieStatus, PreferredIndexerCookieResult,
 };
-export { hasPasskey, isKnownPrivateIndexer, formatBytes, parseReleaseTitle, scoreRelease, hasCjkCharacters };
+export { hasPasskey, isKnownPrivateIndexer, formatBytes, parseReleaseTitle, parseAudioLanguage, scoreRelease, hasCjkCharacters };
 
 export class ProwlarrService implements IProwlarrService {
   private prowlarrUrl: string;
@@ -61,43 +63,7 @@ export class ProwlarrService implements IProwlarrService {
   }
 
   async refreshIndexerPrivacyCacheIfNeeded(): Promise<void> {
-    if (!this.indexerPrivacyCache.isExpired()) {
-      return;
-    }
-    if (!this.apiKey) {
-      return;
-    }
-
-    try {
-      const response = await fetch(`${this.prowlarrUrl}/api/v1/indexer`, {
-        headers: {
-          'X-Api-Key': this.apiKey,
-          Accept: 'application/json',
-        },
-      });
-
-      if (response.ok) {
-        const indexers = (await response.json()) as Array<{
-          id?: number;
-          name?: string;
-          privacy?: string;
-        }>;
-
-        this.indexerPrivacyCache.clear();
-        for (const idx of indexers) {
-          const isPrivate = idx.privacy !== 'public';
-          if (idx.id !== undefined) {
-            this.indexerPrivacyCache.set(idx.id, isPrivate);
-          }
-          if (idx.name) {
-            this.indexerPrivacyCache.set(idx.name.toLowerCase().trim(), isPrivate);
-          }
-        }
-        this.indexerPrivacyCache.setFreshExpires();
-      }
-    } catch {
-      // Non-blocking fallback
-    }
+    await this.indexerPrivacyCache.refreshIfNeeded(this.prowlarrUrl, this.apiKey);
   }
 
   isConfigured(): boolean {
@@ -119,7 +85,12 @@ export class ProwlarrService implements IProwlarrService {
     }
   }
 
-  parseReleaseTitle(title: string): { resolution: Resolution; codec: VideoCodec; source: ReleaseSource } {
+  parseReleaseTitle(title: string): {
+    resolution: Resolution;
+    codec: VideoCodec;
+    source: ReleaseSource;
+    audioLanguage: AudioLanguage;
+  } {
     return parseReleaseTitle(title);
   }
 
@@ -135,126 +106,16 @@ export class ProwlarrService implements IProwlarrService {
     categories: number[],
     scoreOptions: ScoreOptions
   ): Promise<{ candidates: ReleaseCandidate[]; isReachable: boolean; error?: string }> {
-    const catParams = categories.map((c) => `categories=${encodeURIComponent(c)}`).join('&');
-    const endpointUrl = `${this.prowlarrUrl}/api/v1/search?query=${encodeURIComponent(
-      query
-    )}&type=search&${catParams}`;
-
-    let response: Response;
-    try {
-      response = await fetch(endpointUrl, {
-        headers: {
-          'X-Api-Key': this.apiKey,
-          Accept: 'application/json',
-        },
-        // Aggregated indexer search can exceed the web client's default 30s when a tracker stalls.
-        signal: AbortSignal.timeout(45_000),
-      });
-    } catch (err) {
-      const timedOut = err instanceof Error && (err.name === 'TimeoutError' || /aborted|timeout/i.test(err.message));
-      return {
-        candidates: [],
-        isReachable: !timedOut,
-        error: timedOut
-          ? `Prowlarr search timed out for query "${query}"`
-          : `Unable to connect to Prowlarr at ${this.prowlarrUrl}`,
-      };
-    }
-
-    if (!response.ok) {
-      const isAuthError = response.status === 401 || response.status === 403;
-      return {
-        candidates: [],
-        isReachable: !isAuthError,
-        error: isAuthError
-          ? 'Prowlarr authentication failed (invalid API key)'
-          : `Prowlarr returned HTTP ${response.status}`,
-      };
-    }
-
-    const rawData = (await response.json()) as Array<{
-      guid?: string;
-      title?: string;
-      size?: number;
-      indexer?: string;
-      seeders?: number;
-      leechers?: number;
-      downloadUrl?: string;
-      magnetUrl?: string;
-      infoHash?: string;
-    }>;
-
-    const candidates: ReleaseCandidate[] = [];
-    await this.refreshIndexerPrivacyCacheIfNeeded();
-
-    for (const item of rawData) {
-      const releaseTitle = item.title?.trim() || '';
-      const downloadUrl = item.magnetUrl || item.downloadUrl || '';
-
-      if (!releaseTitle || !downloadUrl) {
-        continue;
-      }
-
-      let infoHash = item.infoHash?.trim().toLowerCase() || '';
-      if (!infoHash) {
-        const hashMatch = downloadUrl.match(/urn:btih:([a-zA-Z0-9]+)/i);
-        if (hashMatch) {
-          infoHash = hashMatch[1].toLowerCase();
-        }
-      }
-
-      const sizeBytes = item.size || 0;
-      const seeders = typeof item.seeders === 'number' ? Math.max(0, item.seeders) : 0;
-      const leechers = typeof item.leechers === 'number' ? Math.max(0, item.leechers) : 0;
-      const indexer = item.indexer || 'Tracker';
-      const indexerId = (item as { indexerId?: number }).indexerId;
-      const guid = item.guid || downloadUrl;
-
-      const isPrivateTracker = this.indexerPrivacyCache.isPrivate(indexerId, indexer, downloadUrl);
-      const isPreferred = isPreferredIndexer(indexer);
-      const { resolution, codec, source } = this.parseReleaseTitle(releaseTitle);
-      const { score, isLowHealth } = this.scoreRelease(
-        {
-          guid,
-          title: releaseTitle,
-          sizeBytes,
-          formattedSize: formatBytes(sizeBytes),
-          seeders,
-          leechers,
-          downloadUrl,
-          indexer,
-          resolution,
-          codec,
-          source,
-          isPrivateTracker,
-          isPreferred,
-        },
-        scoreOptions
-      );
-
-      candidates.push({
-        guid,
-        title: releaseTitle,
-        sizeBytes,
-        formattedSize: formatBytes(sizeBytes),
-        seeders,
-        leechers,
-        downloadUrl,
-        indexer,
-        resolution,
-        codec,
-        source,
-        score,
-        isLowHealth,
-        isPrivateTracker,
-        isPreferred,
-        infoHash: infoHash || undefined,
-        magnetUrl: item.magnetUrl || undefined,
-        isInfringing: Boolean(infoHash && this.isHashInfringing(infoHash)),
-      });
-    }
-
-    return { candidates, isReachable: true };
+    return executeProwlarrSearch({
+      prowlarrUrl: this.prowlarrUrl,
+      apiKey: this.apiKey,
+      query,
+      categories,
+      scoreOptions,
+      indexerPrivacyCache: this.indexerPrivacyCache,
+      refreshPrivacyCache: () => this.refreshIndexerPrivacyCacheIfNeeded(),
+      isHashInfringing: (hash) => this.isHashInfringing(hash),
+    });
   }
 
   async searchMovieReleases(title: string, year?: number | null): Promise<SearchReleasesResult> {
@@ -273,16 +134,21 @@ export class ProwlarrService implements IProwlarrService {
       };
     }
 
-    const { mediaType, title, year, seasonNumber, episodeNumber, romajiTitle, englishTitle, seasonName } = options;
+    const {
+      mediaType, title, year, seasonNumber, episodeNumber,
+      romajiTitle, englishTitle, ptBrTitle, seasonName, preferredLanguage,
+    } = options;
     const isSingleEpisode = episodeNumber !== undefined && episodeNumber !== null;
     const effectiveSeason = seasonNumber ?? (mediaType !== 'movie' ? 1 : null);
+    const aliases = [romajiTitle, englishTitle, ptBrTitle, seasonName].filter((t): t is string => Boolean(t && t.trim()));
     const scoreOptions: ScoreOptions = {
       mediaType,
       isSingleEpisode,
       seasonNumber: effectiveSeason,
       episodeNumber: episodeNumber ?? null,
       title,
-      aliases: [romajiTitle, englishTitle, seasonName].filter((t): t is string => Boolean(t && t.trim())),
+      aliases,
+      preferredLanguage: preferredLanguage || undefined,
     };
 
     let candidates: ReleaseCandidate[] = [];
@@ -332,6 +198,23 @@ export class ProwlarrService implements IProwlarrService {
         const fallbackRes = await this.executeSearch(altParts.join(' '), [2000], scoreOptions);
         mergeCandidates(fallbackRes.candidates);
       }
+
+      const ptTrimmed = ptBrTitle?.trim();
+      if (
+        ptTrimmed &&
+        ptTrimmed.toLowerCase() !== primaryTitle.toLowerCase() &&
+        ptTrimmed.toLowerCase() !== (altTitle || '').toLowerCase() &&
+        (preferredLanguage === 'pt-br' || candidates.length < 3)
+      ) {
+        const ptParts = [ptTrimmed];
+        if (year) ptParts.push(String(year));
+        const ptRes = await this.executeSearch(ptParts.join(' '), [2000], scoreOptions);
+        mergeCandidates(ptRes.candidates);
+        if (ptRes.candidates.length === 0 && year) {
+          const ptNoYearRes = await this.executeSearch(ptTrimmed, [2000], scoreOptions);
+          mergeCandidates(ptNoYearRes.candidates);
+        }
+      }
     } else {
       const seriesQueries = buildSeriesSearchQueries({
         title,
@@ -340,6 +223,7 @@ export class ProwlarrService implements IProwlarrService {
         englishTitle,
         romajiTitle,
         seasonName,
+        aliases: ptBrTitle?.trim() ? [ptBrTitle.trim()] : undefined,
       });
 
       const searchPromises = seriesQueries.map((sq) =>
@@ -361,13 +245,27 @@ export class ProwlarrService implements IProwlarrService {
     // Sort by score descending
     candidates.sort((a, b) => b.score - a.score);
 
-    // Recommended release selection:
-    // 1. Qualified preferred release (seeders >= PREFERRED_INDEXER_MIN_SEEDERS, non-CAM) with positive score
-    // 2. Fallback: healthy public release (seeders >= 5) with positive score
-    const recommended =
+    const isHealthyOrPreferred = (c: ReleaseCandidate) =>
+      (isQualifiedPreferred(c) || !c.isLowHealth) && c.score > 0;
+    const isPtBrRelease = (c: ReleaseCandidate) =>
+      c.audioLanguage === 'dual' || c.audioLanguage === 'dublado' || c.audioLanguage === 'multi';
+    const defaultRecommended =
       candidates.find((c) => isQualifiedPreferred(c) && c.score > 0) ||
       candidates.find((c) => !c.isLowHealth && c.score > 0) ||
       null;
+
+    let recommended = defaultRecommended;
+    let requestedLanguageMatched = true;
+    if (preferredLanguage === 'pt-br') {
+      const ptMatch = candidates.find((c) => isHealthyOrPreferred(c) && isPtBrRelease(c)) || null;
+      recommended = ptMatch || defaultRecommended;
+      requestedLanguageMatched = Boolean(recommended && isPtBrRelease(recommended));
+    } else if (preferredLanguage === 'original') {
+      const origMatch = candidates.find((c) => isHealthyOrPreferred(c) && c.audioLanguage !== 'dublado') || null;
+      recommended = origMatch || defaultRecommended;
+      requestedLanguageMatched = Boolean(recommended && recommended.audioLanguage !== 'dublado');
+    }
+
     const hasHealthyReleases = candidates.some((c) => (!c.isLowHealth || isQualifiedPreferred(c)) && c.score > 0);
 
     return {
@@ -377,6 +275,7 @@ export class ProwlarrService implements IProwlarrService {
       isConfigured: true,
       isReachable,
       hasHealthyReleases,
+      requestedLanguageMatched,
       error: searchError,
     };
   }

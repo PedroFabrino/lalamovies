@@ -276,11 +276,15 @@ export class MessageHandler {
         action,
         token,
         async (session, selected) => {
+          const snatchOpts = session.intent.preferredLanguage
+            ? { preferredLanguage: session.intent.preferredLanguage }
+            : {};
           if (selected.mediaType === 'movie') {
             await this.snatchHandler.executeSnatch({
               chatId,
               userId: session.userId,
               candidate: selected,
+              ...snatchOpts,
             });
           } else {
             await this.episodicHandler.promptEpisodicChoice(
@@ -297,6 +301,9 @@ export class MessageHandler {
                   episodeNumber: epSession.episodeNumber,
                   isSeasonPack: epSession.isSeasonPack,
                   watchNext: epSession.watchNext,
+                  ...(epSession.intent.preferredLanguage
+                    ? { preferredLanguage: epSession.intent.preferredLanguage }
+                    : {}),
                 });
               }
             );
@@ -319,6 +326,9 @@ export class MessageHandler {
             episodeNumber: session.episodeNumber,
             isSeasonPack: session.isSeasonPack,
             watchNext: session.watchNext,
+            ...(session.intent.preferredLanguage
+              ? { preferredLanguage: session.intent.preferredLanguage }
+              : {}),
           });
         }
       );

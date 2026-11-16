@@ -51,10 +51,19 @@ describe('CarouselHandler', () => {
     expect(caption).toContain('Lanterns');
     expect(caption).toContain('Resultado 1 de 2');
 
-    // First card has no "Anterior", only "Próximo"
+    // First card has no "Anterior", only "Próximo", plus Option A split language buttons and Cancel row
     const buttons = options.replyMarkup.inline_keyboard;
     expect(buttons[0][0].text).toContain('Próximo');
-    expect(buttons[1][0].text).toContain('Selecionar');
+    expect(buttons[1][0].text).toContain('PT-BR');
+    expect(buttons[1][1].text).toContain('Original');
+    expect(buttons[2][0].text).toContain('Cancelar');
+    for (const row of buttons) {
+      for (const btn of row) {
+        if (btn.callback_data) {
+          expect(Buffer.byteLength(btn.callback_data, 'utf8')).toBeLessThanOrEqual(64);
+        }
+      }
+    }
   });
 
   it('handles empty candidates with polite error message', async () => {
@@ -134,5 +143,34 @@ describe('CarouselHandler', () => {
     expect(telegramMock.deleteMessage).toHaveBeenCalledWith('chat-1', 2);
     expect(telegramMock.sendMessage).toHaveBeenCalledWith('chat-1', '🚫 Busca cancelada.');
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('sets preferredLanguage when user clicks pick_ptbr or pick_orig', async () => {
+    const token = callbackStore.save({
+      chatId: 'chat-1',
+      userId: 'user-1',
+      candidates: mockCandidates,
+      currentIndex: 1,
+      intent: { action: 'search' as const, title: 'Cinderella' },
+    });
+
+    const onSelect = vi.fn().mockResolvedValue(undefined);
+    await carousel.handleCarouselCallback('chat-1', 2, 'pick_ptbr', token, onSelect);
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0][0].intent.preferredLanguage).toBe('pt-br');
+  });
+
+  it('highlights pre-detected language on confirm button while keeping alternate toggle', async () => {
+    await carousel.sendCarousel('chat-1', 'user-1', mockCandidates, {
+      action: 'search',
+      title: 'Cinderella',
+      preferredLanguage: 'pt-br',
+    });
+
+    const [, , , options] = (telegramMock.sendPhoto as any).mock.calls[0];
+    const actionRow = options.replyMarkup.inline_keyboard[1];
+    expect(actionRow[0].text).toContain('Baixar (🇧🇷 PT-BR)');
+    expect(actionRow[1].text).toContain('Original');
   });
 });
