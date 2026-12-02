@@ -243,6 +243,47 @@ export const useRequestsStore = defineStore('requests', () => {
     }
   }
 
+  async function redownloadBatch(
+    ids: string[]
+  ): Promise<{
+    created: DownloadRequest[];
+    skipped: Array<{ id: string; title: string; reason: string }>;
+    failed: Array<{ id: string; title?: string; error: string }>;
+  }> {
+    try {
+      const data = await api.post<{
+        created: DownloadRequest[];
+        skipped: Array<{ id: string; title: string; reason: string }>;
+        failed: Array<{ id: string; title?: string; error: string }>;
+      }>('/requests/redownload-batch', { ids });
+
+      const createdCount = data.created.length;
+      const skippedCount = data.skipped.length;
+      const failedCount = data.failed.length;
+
+      if (createdCount > 0 && failedCount === 0) {
+        const skippedNote = skippedCount > 0 ? ` (${skippedCount} skipped as already active)` : '';
+        showToast(`Queued ${createdCount} title${createdCount === 1 ? '' : 's'} for redownload${skippedNote}`, 'success');
+      } else if (createdCount > 0 && failedCount > 0) {
+        showToast(`Queued ${createdCount}, skipped ${skippedCount}, failed ${failedCount}`, 'info');
+      } else if (skippedCount > 0 && failedCount === 0) {
+        showToast(`All ${skippedCount} selected title(s) are already active or in library`, 'info');
+      } else {
+        showToast(data.failed[0]?.error || 'Failed to redownload selected requests', 'error');
+      }
+
+      await Promise.all([fetchAll(), fetchDeleted()]);
+      return data;
+    } catch (err) {
+      if (err instanceof ApiError) {
+        showToast(err.message, 'error');
+        throw new Error(err.message);
+      }
+      showToast('Failed to batch redownload requests', 'error');
+      throw new Error('Failed to batch redownload requests');
+    }
+  }
+
   return {
     requests,
     deletedRequests,
@@ -257,6 +298,7 @@ export const useRequestsStore = defineStore('requests', () => {
     fetchAll,
     fetchDeleted,
     redownload,
+    redownloadBatch,
     deleteRequest,
     toggleKeep,
     retryRequest,

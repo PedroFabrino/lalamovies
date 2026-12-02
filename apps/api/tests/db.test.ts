@@ -42,6 +42,7 @@ describe('Database Schema & Migrations', () => {
       transcription_window_end: '07:00',
       transcription_timezone: 'America/Sao_Paulo',
       anime_include_adult: 'false',
+      cleanup_skip_unwatched: 'true',
     });
   });
 

@@ -35,6 +35,50 @@ function resolveTargetVideoPath(
   }
 }
 
+function resolveSubtitleSearchParams(
+  item: {
+    title: string;
+    metadataSource: string;
+    metadataId: string;
+    year: number | null;
+    seasonNumber: number | null;
+    episodeNumber: number | null;
+  },
+  rawCustomTitle?: string,
+  language?: 'pt-BR' | 'en'
+) {
+  let cleaned = rawCustomTitle?.trim() || '';
+  let seasonNumber = item.seasonNumber;
+  let episodeNumber = item.episodeNumber;
+
+  if (cleaned) {
+    const dupParts = cleaned.split(/\s+-\s+/);
+    if (dupParts.length === 2 && dupParts[0].trim().toLowerCase() === dupParts[1].trim().toLowerCase()) {
+      cleaned = dupParts[0].trim();
+    }
+    const seMatch = cleaned.match(/\bS(\d{1,2})E(\d{1,3})\b/i);
+    if (seMatch) {
+      seasonNumber = parseInt(seMatch[1], 10);
+      episodeNumber = parseInt(seMatch[2], 10);
+      cleaned = cleaned.replace(seMatch[0], '').replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  const effectiveTitle = cleaned || item.title;
+  const isCustomOverride = Boolean(
+    cleaned && cleaned.toLowerCase() !== item.title.trim().toLowerCase()
+  );
+
+  return {
+    tmdbId: isCustomOverride ? undefined : (item.metadataSource === 'tmdb' ? item.metadataId : undefined),
+    title: effectiveTitle,
+    year: isCustomOverride ? undefined : item.year,
+    seasonNumber,
+    episodeNumber,
+    ...(language ? { language } : {}),
+  };
+}
+
 export const subtitlesRoutes: FastifyPluginAsync = async (app) => {
   // GET /requests/:id/subtitles — query OpenSubtitles for completed download
   app.get('/:id/subtitles', async (request, reply) => {
@@ -78,21 +122,33 @@ export const subtitlesRoutes: FastifyPluginAsync = async (app) => {
     const querySchema = z.object({
       title: z.string().optional(),
       query: z.string().optional(),
+      language: z.enum(['pt-BR', 'en']).optional(),
+      fallback: z.enum(['true', 'false']).optional(),
     });
 
     const parsedQuery = querySchema.safeParse(request.query || {});
     const customTitle = (parsedQuery.success ? (parsedQuery.data.title || parsedQuery.data.query) : undefined)?.trim();
-    const effectiveTitle = customTitle || item.title;
+    const requestedLanguage = parsedQuery.success ? parsedQuery.data.language : undefined;
+    const allowFallback = !parsedQuery.success || parsedQuery.data.fallback !== 'false';
+    const searchParams = resolveSubtitleSearchParams(item, customTitle, requestedLanguage);
 
-    const subtitles = await app.openSubtitles.searchSubtitles({
-      tmdbId: customTitle ? undefined : (item.metadataSource === 'tmdb' ? item.metadataId : undefined),
-      title: effectiveTitle,
-      year: customTitle ? undefined : item.year,
-      seasonNumber: item.seasonNumber,
-      episodeNumber: item.episodeNumber,
-    });
+    let subtitles = await app.openSubtitles.searchSubtitles(searchParams);
+    let resolvedLanguage: 'pt-BR' | 'en' = requestedLanguage || 'pt-BR';
+    let fallbackUsed = false;
 
-    return reply.send({ subtitles });
+    if (subtitles.length === 0 && resolvedLanguage === 'pt-BR' && allowFallback) {
+      const enSubtitles = await app.openSubtitles.searchSubtitles({
+        ...searchParams,
+        language: 'en',
+      });
+      if (enSubtitles.length > 0) {
+        subtitles = enSubtitles;
+        resolvedLanguage = 'en';
+        fallbackUsed = true;
+      }
+    }
+
+    return reply.send({ subtitles, language: resolvedLanguage, fallbackUsed });
   });
 
   // POST /requests/:id/subtitles/fetch — download and apply specific or best subtitle(s)
@@ -159,49 +215,50 @@ export const subtitlesRoutes: FastifyPluginAsync = async (app) => {
       fileId: z.union([z.string(), z.number()]).optional(),
       fileIds: z.array(z.union([z.string(), z.number()])).optional(),
       title: z.string().optional(),
+      language: z.enum(['pt-BR', 'en']).optional(),
     });
 
     const parsed = bodySchema.safeParse(request.body || {});
-    const { fileId, fileIds, title: customTitle } = parsed.success
+    const { fileId, fileIds, title: customTitle, language } = parsed.success
       ? parsed.data
-      : { fileId: undefined, fileIds: undefined, title: undefined };
+      : { fileId: undefined, fileIds: undefined, title: undefined, language: undefined };
 
-    const effectiveTitle = customTitle?.trim() || item.title;
+    const langTag: 'pt-BR' | 'en' = language === 'en' ? 'en' : 'pt-BR';
+    const searchParams = resolveSubtitleSearchParams(item, customTitle, language);
     app.openSubtitles.setFallbackContext?.({
-      title: effectiveTitle,
-      seasonNumber: item.seasonNumber,
-      episodeNumber: item.episodeNumber,
+      title: searchParams.title,
+      seasonNumber: searchParams.seasonNumber,
+      episodeNumber: searchParams.episodeNumber,
+      ...(language ? { language } : {}),
     });
 
     let success = false;
     let count = 1;
 
     if (fileIds && fileIds.length > 0) {
-      const writtenCount = await app.openSubtitles.downloadAndWriteMultiple(
-        fileIds,
-        targetMediaPath
-      );
+      const writtenCount =
+        language === 'en'
+          ? await app.openSubtitles.downloadAndWriteMultiple(
+              fileIds,
+              targetMediaPath,
+              { language: 'en' },
+              'en'
+            )
+          : await app.openSubtitles.downloadAndWriteMultiple(fileIds, targetMediaPath);
       success = writtenCount > 0;
       count = writtenCount;
     } else if (fileId) {
-      const destPath = targetMediaPath.replace(/\.[a-zA-Z0-9]{2,4}$/, '.pt-BR.srt');
+      const destPath = targetMediaPath.replace(/\.[a-zA-Z0-9]{2,4}$/, `.${langTag}.srt`);
       success = await app.openSubtitles.downloadAndWrite(fileId, destPath);
     } else {
-      const destPath = targetMediaPath.replace(/\.[a-zA-Z0-9]{2,4}$/, '.pt-BR.srt');
-      const searchParams = {
-        tmdbId: customTitle ? undefined : (item.metadataSource === 'tmdb' ? item.metadataId : undefined),
-        title: effectiveTitle,
-        year: customTitle ? undefined : item.year,
-        seasonNumber: item.seasonNumber,
-        episodeNumber: item.episodeNumber,
-      };
+      const destPath = targetMediaPath.replace(/\.[a-zA-Z0-9]{2,4}$/, `.${langTag}.srt`);
       success = await app.openSubtitles.fetchBest(searchParams, destPath);
       if (!success && typeof app.openSubtitles.searchSubtitles === 'function') {
         const available = await app.openSubtitles.searchSubtitles(searchParams);
         if (available.length === 0) {
           return reply.status(404).send({
             error: 'Not Found',
-            message: `No matching pt-BR subtitles found on OpenSubtitles for "${effectiveTitle}"`,
+            message: `No matching ${langTag} subtitles found on OpenSubtitles for "${searchParams.title}"`,
           });
         }
       }

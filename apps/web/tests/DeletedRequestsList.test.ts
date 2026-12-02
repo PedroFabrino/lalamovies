@@ -97,4 +97,47 @@ describe('DeletedRequestsList.vue', () => {
     expect(wrapper.emitted('redownload')).toBeTruthy();
     expect(wrapper.emitted('redownload')![0]).toEqual([sampleItems[0]]);
   });
+
+  it('supports multi-select batch redownload for eligible items and disables checkboxes for active items', async () => {
+    const wrapper = mount(DeletedRequestsList, {
+      props: {
+        items: sampleItems,
+        loading: false,
+      },
+    });
+
+    const checkboxes = wrapper.findAll('[data-testid="deleted-row-checkbox"]');
+    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes[0].attributes('disabled')).toBeUndefined();
+    expect(checkboxes[1].attributes('disabled')).toBeDefined();
+
+    const batchBtn = wrapper.find('[data-testid="batch-redownload-button"]');
+    expect(batchBtn.attributes('disabled')).toBeDefined();
+
+    await checkboxes[0].setValue(true);
+    expect(batchBtn.attributes('disabled')).toBeUndefined();
+    expect(batchBtn.text()).toContain('Redownload Selected (1)');
+
+    await batchBtn.trigger('click');
+    expect(wrapper.emitted('batch-redownload')).toBeTruthy();
+    expect(wrapper.emitted('batch-redownload')![0]).toEqual([['req_1']]);
+  });
+
+  it('filters by Space Cleanup deletion reason when filter button is clicked', async () => {
+    const wrapper = mount(DeletedRequestsList, {
+      props: {
+        items: sampleItems,
+        loading: false,
+      },
+    });
+
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2);
+    const cleanupFilterBtn = wrapper.find('[data-testid="filter-cleanup-button"]');
+    expect(cleanupFilterBtn.exists()).toBe(true);
+
+    await cleanupFilterBtn.trigger('click');
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1);
+    expect(wrapper.text()).toContain('Inception');
+    expect(wrapper.text()).not.toContain('Interstellar');
+  });
 });

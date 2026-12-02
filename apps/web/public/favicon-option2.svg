@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="opt2-bg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#020617" />
+    </linearGradient>
+    <linearGradient id="opt2-reel" x1="10" y1="10" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c084fc" />
+      <stop offset="50%" stop-color="#818cf8" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+    <linearGradient id="opt2-accent" x1="26" y1="24" x2="42" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f43f5e" />
+      <stop offset="100%" stop-color="#ec4899" />
+    </linearGradient>
+    <filter id="opt2-glow" x="0" y="0" width="64" height="64" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#818cf8" flood-opacity="0.3" />
+    </filter>
+  </defs>
+
+  <!-- Container Badge -->
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#opt2-bg)" stroke="#312e81" stroke-width="1.5" />
+
+  <!-- Outer Film Reel Ring -->
+  <g filter="url(#opt2-glow)">
+    <circle cx="32" cy="32" r="22" stroke="url(#opt2-reel)" stroke-width="3" fill="#18181b" />
+    
+    <!-- Film Reel Windows -->
+    <circle cx="32" cy="18" r="3.5" fill="url(#opt2-reel)" />
+    <circle cx="44" cy="25" r="3.5" fill="url(#opt2-reel)" />
+    <circle cx="44" cy="39" r="3.5" fill="url(#opt2-reel)" />
+    <circle cx="32" cy="46" r="3.5" fill="url(#opt2-reel)" />
+    <circle cx="20" cy="39" r="3.5" fill="url(#opt2-reel)" />
+    <circle cx="20" cy="25" r="3.5" fill="url(#opt2-reel)" />
+
+    <!-- Center Play Hub -->
+    <circle cx="32" cy="32" r="10.5" fill="url(#opt2-accent)" />
+    <path d="M29.5 27.5L37 32L29.5 36.5V27.5Z" fill="#ffffff" />
+  </g>
+</svg>

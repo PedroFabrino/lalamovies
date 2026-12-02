@@ -74,6 +74,7 @@ export function seedDefaultConfig(db: AppDatabase) {
     transcription_window_end: '07:00',
     transcription_timezone: process.env.TZ || 'America/Sao_Paulo',
     anime_include_adult: 'false',
+    cleanup_skip_unwatched: 'true',
   };
 
   for (const [key, value] of Object.entries(defaults)) {
@@ -157,7 +158,7 @@ export const DEFAULT_FEATURE_FLAGS: Array<{
     name: 'Automated Disk Cleanup',
     description: 'Scheduled periodic disk evaluation and retention tier media eviction',
     category: 'automation',
-    enabled: true,
+    enabled: false,
   },
   {
     id: 'discord_notifications',

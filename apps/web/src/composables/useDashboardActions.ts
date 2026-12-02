@@ -16,6 +16,7 @@ export function useDashboardActions() {
 
   const retryingId = ref<string | null>(null);
   const transcribingId = ref<string | null>(null);
+  const isBatchRedownloading = ref(false);
 
   function openSubtitlePicker(item: DownloadRequest): void {
     subtitleTarget.value = { id: item.id, title: item.title };
@@ -104,6 +105,18 @@ export function useDashboardActions() {
     }
   }
 
+  async function handleBatchRedownload(ids: string[]) {
+    if (ids.length === 0 || isBatchRedownloading.value) return;
+    isBatchRedownloading.value = true;
+    try {
+      await requestsStore.redownloadBatch(ids);
+    } catch {
+      // toast already shown by store
+    } finally {
+      isBatchRedownloading.value = false;
+    }
+  }
+
   return {
     activeTab,
     setActiveTab,
@@ -115,6 +128,8 @@ export function useDashboardActions() {
     redownloadTarget,
     openRedownloadModal,
     handleRedownloaded,
+    isBatchRedownloading,
+    handleBatchRedownload,
     itemToDelete,
     isDeleting,
     executeDelete,

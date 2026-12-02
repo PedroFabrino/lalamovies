@@ -452,4 +452,40 @@ describe('Subtitle Routes (GET/POST /requests/:id/subtitles)', () => {
     expect(res.statusCode).toBe(404);
     expect(JSON.parse(res.body).message).toContain('No matching pt-BR subtitles');
   });
+
+  it('strips SxxExx and preserves tmdbId/year when search title matches item title', async () => {
+    app.db
+      .insert(downloadRequests)
+      .values({
+        id: 'req_se_strip',
+        userId: 'usr_normal',
+        magnetLink: 'magnet:?xt=urn:btih:111',
+        mediaType: 'anime',
+        status: 'seeding',
+        metadataId: '284580',
+        metadataSource: 'tmdb',
+        title: 'A Certain Dark Item',
+        year: 2026,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        jellyfinPath: path.join(tmpDir, 'A Certain Dark Item S01E01.mkv'),
+        requestedAt: new Date().toISOString(),
+      })
+      .run();
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/requests/req_se_strip/subtitles?title=A%20Certain%20Dark%20Item%20s01e01',
+      headers: { authorization: `Bearer ${userToken}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(mockOpenSubtitles.searchSubtitles).toHaveBeenCalledWith({
+      tmdbId: '284580',
+      title: 'A Certain Dark Item',
+      year: 2026,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    });
+  });
 });

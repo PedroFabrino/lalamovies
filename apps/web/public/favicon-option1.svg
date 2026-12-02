@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="opt1-bg" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e1b4b" />
+      <stop offset="100%" stop-color="#0f172a" />
+    </linearGradient>
+    <linearGradient id="opt1-brand" x1="12" y1="12" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8b5cf6" />
+      <stop offset="50%" stop-color="#ec4899" />
+      <stop offset="100%" stop-color="#f43f5e" />
+    </linearGradient>
+    <linearGradient id="opt1-play" x1="26" y1="24" x2="42" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#f1f5f9" />
+    </linearGradient>
+    <filter id="opt1-glow" x="0" y="0" width="64" height="64" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#ec4899" flood-opacity="0.35" />
+    </filter>
+  </defs>
+
+  <!-- Container Badge -->
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#opt1-bg)" stroke="#312e81" stroke-width="1.5" />
+
+  <!-- Clapper Body -->
+  <g filter="url(#opt1-glow)">
+    <!-- Clapper Top bar with slats -->
+    <path d="M14 16C14 13.7909 15.7909 12 18 12H46C48.2091 12 50 13.7909 50 16V22H14V16Z" fill="url(#opt1-brand)" />
+    <!-- Diagonal clapper slants -->
+    <path d="M21 12L17 22M31 12L27 22M41 12L37 22" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.85" />
+
+    <!-- Lower Cinema Screen / Box -->
+    <rect x="14" y="24" width="36" height="26" rx="5" fill="#18181b" stroke="url(#opt1-brand)" stroke-width="2" />
+
+    <!-- Play Symbol in center -->
+    <path d="M28 30.5V43.5C28 44.3 28.9 44.8 29.6 44.4L40 37.9C40.6 37.5 40.6 36.5 40 36.1L29.6 29.6C28.9 29.2 28 29.7 28 30.5Z" fill="url(#opt1-play)" />
+  </g>
+</svg>

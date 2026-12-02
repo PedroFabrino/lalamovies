@@ -210,6 +210,26 @@
         <div class="flex items-center justify-between p-3.5 bg-zinc-950/60 border border-zinc-800 rounded-lg">
           <div>
             <label
+              for="cleanup_skip_unwatched"
+              class="block text-xs font-medium text-zinc-300 cursor-pointer"
+            >
+              Protect Unwatched Media from Auto-Cleanup
+            </label>
+            <p class="text-[11px] text-zinc-500 mt-0.5">
+              When enabled, automated disk cleanup only evicts fully watched media. Unwatched titles remain protected and new downloads wait for slots/space.
+            </p>
+          </div>
+          <input
+            id="cleanup_skip_unwatched"
+            v-model="configForm.cleanup_skip_unwatched"
+            type="checkbox"
+            class="h-4 w-4 rounded border-zinc-700 bg-zinc-900 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+          >
+        </div>
+
+        <div class="flex items-center justify-between p-3.5 bg-zinc-950/60 border border-zinc-800 rounded-lg">
+          <div>
+            <label
               for="anime_include_adult"
               class="block text-xs font-medium text-zinc-300 cursor-pointer"
             >
@@ -302,6 +322,7 @@ export interface ConfigFormData {
   discord_webhook_url: string;
   tmdb_api_key: string;
   anime_include_adult?: boolean;
+  cleanup_skip_unwatched?: boolean;
 }
 
 defineProps<{

@@ -143,4 +143,63 @@ describe('Release Search Relevance & Stray Series Guard', () => {
       expect(aacChannelPack.score).toBeGreaterThan(150);
     });
   });
+
+  describe('scoreRelease - foreign-only subtitle penalty vs Multi-Subs', () => {
+    const originalRegex = process.env.PREFERRED_INDEXER_REGEX;
+
+    beforeEach(() => {
+      process.env.PREFERRED_INDEXER_REGEX = 'bj[-_ ]?share';
+      delete process.env.PREFERRED_INDEXER_MIN_SEEDERS;
+    });
+
+    afterEach(() => {
+      if (originalRegex === undefined) delete process.env.PREFERRED_INDEXER_REGEX;
+      else process.env.PREFERRED_INDEXER_REGEX = originalRegex;
+    });
+
+    it('penalizes VOSTFR/SUBFRENCH releases below Multi-Subs and Lucano22 releases', () => {
+      const options = {
+        mediaType: 'anime' as const,
+        isSingleEpisode: true,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        title: 'A Certain Dark Item',
+        aliases: ['Toaru Anbu no Item'],
+      };
+
+      const vostfrTitle = 'A Certain Dark Sides Item S01E01 SUBFRENCH 1080p CR WEB-DL AAC2.0 x264-Tsundere-Raws (VOSTFR, Toaru Anbu no Item, A Certain Dark Item)';
+      const toonsHubTitle = '[ToonsHub] A Certain Dark Item S01E01 1080p CR WEB-DL AAC2.0 H.264 (Multi-Subs)';
+      const lucanoTitle = 'A.Certain.Dark.Item.S01E01.ITEM.1080p.CR.WEB-DL.AAC2.0.H.264-Lucano22.mkv';
+
+      const scoreVostfr = scoreRelease({
+        title: vostfrTitle,
+        sizeBytes: 600 * 1024 * 1024,
+        seeders: 40,
+        indexer: 'Nyaa.si',
+        ...parseReleaseTitle(vostfrTitle),
+      }, options);
+
+      const scoreToonsHub = scoreRelease({
+        title: toonsHubTitle,
+        sizeBytes: 1.4 * 1024 * 1024 * 1024,
+        seeders: 30,
+        indexer: 'Nyaa.si',
+        ...parseReleaseTitle(toonsHubTitle),
+      }, options);
+
+      const scoreLucano = scoreRelease({
+        title: lucanoTitle,
+        sizeBytes: 1.3 * 1024 * 1024 * 1024,
+        seeders: 15,
+        indexer: 'BJ-Share',
+        ...parseReleaseTitle(lucanoTitle),
+        isPreferred: true,
+      }, options);
+
+      expect(scoreVostfr.score).toBeLessThan(0);
+      expect(scoreToonsHub.score).toBeGreaterThan(150);
+      expect(scoreLucano.score).toBeGreaterThan(scoreToonsHub.score);
+      expect(scoreToonsHub.score).toBeGreaterThan(scoreVostfr.score);
+    });
+  });
 });

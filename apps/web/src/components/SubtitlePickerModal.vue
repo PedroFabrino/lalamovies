@@ -10,11 +10,11 @@
       @click.stop
     >
       <!-- Header -->
-      <div class="flex items-center justify-between border-b border-zinc-800 pb-4">
-        <div>
+      <div class="flex items-center justify-between border-b border-zinc-800 pb-4 gap-3">
+        <div class="min-w-0 flex-1">
           <h3 class="text-lg font-bold text-white flex items-center gap-2">
-            <span>🇧🇷</span>
-            <span>Subtitles (pt-BR)</span>
+            <span>{{ selectedLanguage === 'en' ? '🇺🇸' : '🇧🇷' }}</span>
+            <span>Subtitles ({{ selectedLanguage }})</span>
           </h3>
           <p
             class="text-xs text-zinc-400 mt-0.5 truncate max-w-md"
@@ -23,15 +23,39 @@
             {{ title || 'Select OpenSubtitles track' }}
           </p>
         </div>
-        <button
-          type="button"
-          data-testid="close-modal-btn"
-          class="text-zinc-400 hover:text-white p-1.5 rounded-xl hover:bg-zinc-800 transition cursor-pointer"
-          :disabled="isApplying"
-          @click="handleClose"
-        >
-          <X class="w-5 h-5" />
-        </button>
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center bg-zinc-950 border border-zinc-800 rounded-xl p-0.5 text-[11px] font-semibold">
+            <button
+              type="button"
+              data-testid="lang-pt-br-btn"
+              class="px-2.5 py-1 rounded-lg transition cursor-pointer disabled:opacity-50"
+              :class="selectedLanguage === 'pt-BR' ? 'bg-violet-600 text-white shadow' : 'text-zinc-400 hover:text-white'"
+              :disabled="loading || isApplying"
+              @click="selectLanguage('pt-BR')"
+            >
+              🇧🇷 pt-BR
+            </button>
+            <button
+              type="button"
+              data-testid="lang-en-btn"
+              class="px-2.5 py-1 rounded-lg transition cursor-pointer disabled:opacity-50"
+              :class="selectedLanguage === 'en' ? 'bg-violet-600 text-white shadow' : 'text-zinc-400 hover:text-white'"
+              :disabled="loading || isApplying"
+              @click="selectLanguage('en')"
+            >
+              🇺🇸 EN
+            </button>
+          </div>
+          <button
+            type="button"
+            data-testid="close-modal-btn"
+            class="text-zinc-400 hover:text-white p-1.5 rounded-xl hover:bg-zinc-800 transition cursor-pointer"
+            :disabled="isApplying"
+            @click="handleClose"
+          >
+            <X class="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       <!-- Title Search Input Bar -->
@@ -45,7 +69,7 @@
             placeholder="Search subtitles for title..."
             class="w-full bg-zinc-950/80 border border-zinc-800 focus:border-violet-500 rounded-xl pl-10 pr-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none transition shadow-inner"
             @keyup.enter="handleSearch"
-          />
+          >
         </div>
         <button
           type="button"
@@ -54,9 +78,17 @@
           :disabled="loading || isApplying"
           @click="handleSearch"
         >
-          <Search class="w-3.5 h-3.5" />
-          <span>Search</span>
+          <Search class="w-3.5 h-3.5" /><span>Search</span>
         </button>
+      </div>
+
+      <!-- Fallback Language Info Banner -->
+      <div
+        v-if="isFallbackLanguage"
+        data-testid="fallback-language-banner"
+        class="px-3 py-2 bg-amber-950/40 border border-amber-700/50 rounded-xl text-xs text-amber-200 flex items-center justify-between gap-2"
+      >
+        <span>No pt-BR subtitles found — showing English (en) subtitles as fallback.</span>
       </div>
 
       <!-- Error / Notice Banner -->
@@ -158,7 +190,7 @@
             No Subtitles Found
           </h4>
           <p class="text-xs text-zinc-400 mt-1 max-w-sm mx-auto">
-            No matching pt-BR subtitles were found on OpenSubtitles{{ searchQuery ? ` for "${searchQuery}"` : '' }}. Try modifying the search title above.
+            No matching {{ selectedLanguage }} subtitles were found on OpenSubtitles{{ searchQuery ? ` for "${searchQuery}"` : '' }}. Try modifying the search title above.
           </p>
         </div>
 
@@ -212,173 +244,32 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue';
 import { X, Loader2, Search } from 'lucide-vue-next';
-import { api } from '../lib/api';
-import { useRequestsStore } from '../stores/requests';
 import SubtitleRow from './subtitles/SubtitleRow.vue';
+import { useSubtitlePicker } from '../composables/useSubtitlePicker';
 
-export interface SubtitleItem {
-  fileId: number | string;
-  uploaderName: string;
-  downloadCount: number;
-  uploadDate: string;
-  fileSizeBytes?: number;
-  releaseName: string;
-}
+const props = defineProps<{ show: boolean; requestId: string; title?: string }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'applied', count: number): void }>();
 
-const props = defineProps<{
-  show: boolean;
-  requestId: string;
-  title?: string;
-}>();
-
-const emit = defineEmits<{
-  (e: 'close'): void;
-  (e: 'applied', count: number): void;
-}>();
-
-const requestsStore = useRequestsStore();
-
-const searchQuery = ref('');
-const loading = ref(false);
-const serviceNotConfigured = ref(false);
-const loadError = ref<string | null>(null);
-const applyError = ref<string | null>(null);
-const subtitles = ref<SubtitleItem[]>([]);
-const selectedIds = ref<Set<number | string>>(new Set());
-
-const isApplying = ref(false);
-const applyingTarget = ref<number | string | 'selected' | 'best' | null>(null);
-
-function isSelected(id: number | string): boolean {
-  return selectedIds.value.has(id);
-}
-
-function toggleSelect(id: number | string): void {
-  const next = new Set(selectedIds.value);
-  if (next.has(id)) {
-    next.delete(id);
-  } else {
-    next.add(id);
-  }
-  selectedIds.value = next;
-}
-
-function handleClose(): void {
-  if (isApplying.value) return;
-  emit('close');
-}
-
-function handleSearch(): void {
-  const q = searchQuery.value.trim();
-  fetchSubtitles(q || undefined);
-}
-
-async function fetchSubtitles(query?: string): Promise<void> {
-  if (!props.requestId) return;
-
-  loading.value = true;
-  serviceNotConfigured.value = false;
-  loadError.value = null;
-  applyError.value = null;
-  selectedIds.value = new Set();
-  subtitles.value = [];
-
-  try {
-    const url = query
-      ? `/requests/${props.requestId}/subtitles?title=${encodeURIComponent(query)}`
-      : `/requests/${props.requestId}/subtitles`;
-    const res = await api.get<{ subtitles: SubtitleItem[] }>(url);
-    subtitles.value = res.subtitles || [];
-  } catch (err: unknown) {
-    const error = err as { status?: number; message?: string } | null;
-    if (error?.status === 503) {
-      serviceNotConfigured.value = true;
-    } else {
-      loadError.value = error?.message || 'Failed to search subtitles';
-    }
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function handleApplySingle(fileId: number | string): Promise<void> {
-  isApplying.value = true;
-  applyingTarget.value = fileId;
-  applyError.value = null;
-
-  try {
-    await api.post(`/requests/${props.requestId}/subtitles/fetch`, { fileId });
-    requestsStore.showToast('Subtitle applied successfully!', 'success');
-    emit('applied', 1);
-    emit('close');
-  } catch (err: unknown) {
-    applyError.value = (err as { message?: string })?.message || 'Failed to apply subtitle';
-  } finally {
-    isApplying.value = false;
-    applyingTarget.value = null;
-  }
-}
-
-async function handleApplySelected(): Promise<void> {
-  if (selectedIds.value.size === 0) return;
-
-  isApplying.value = true;
-  applyingTarget.value = 'selected';
-  applyError.value = null;
-
-  try {
-    const fileIds = Array.from(selectedIds.value);
-    const res = await api.post<{ success: boolean; count?: number }>(
-      `/requests/${props.requestId}/subtitles/fetch`,
-      { fileIds }
-    );
-    const count = res?.count || fileIds.length;
-    requestsStore.showToast(
-      `${count} subtitle${count > 1 ? 's' : ''} applied successfully!`,
-      'success'
-    );
-    emit('applied', count);
-    emit('close');
-  } catch (err: unknown) {
-    applyError.value = (err as { message?: string })?.message || 'Failed to apply selected subtitles';
-  } finally {
-    isApplying.value = false;
-    applyingTarget.value = null;
-  }
-}
-
-async function handleFetchBest(): Promise<void> {
-  isApplying.value = true;
-  applyingTarget.value = 'best';
-  applyError.value = null;
-
-  try {
-    const payload: { title?: string } = {};
-    if (searchQuery.value.trim() && searchQuery.value.trim() !== (props.title || '')) {
-      payload.title = searchQuery.value.trim();
-    }
-    await api.post(`/requests/${props.requestId}/subtitles/fetch`, payload);
-    requestsStore.showToast('Best subtitle fetched successfully!', 'success');
-    emit('applied', 1);
-    emit('close');
-  } catch (err: unknown) {
-    applyError.value = (err as { message?: string })?.message || 'Failed to fetch best subtitle';
-  } finally {
-    isApplying.value = false;
-    applyingTarget.value = null;
-  }
-}
-
-watch(
-  () => [props.show, props.requestId, props.title],
-  ([newShow, _newId, newTitle]) => {
-    if (newShow) {
-      searchQuery.value = (newTitle as string) || props.title || '';
-      fetchSubtitles();
-    }
-  },
-  { immediate: true }
-);
+const {
+  searchQuery,
+  selectedLanguage,
+  isFallbackLanguage,
+  loading,
+  serviceNotConfigured,
+  loadError,
+  applyError,
+  subtitles,
+  selectedIds,
+  isApplying,
+  applyingTarget,
+  isSelected,
+  toggleSelect,
+  handleClose,
+  handleSearch,
+  selectLanguage,
+  handleApplySingle,
+  handleApplySelected,
+  handleFetchBest,
+} = useSubtitlePicker(props, emit);
 </script>

@@ -24,6 +24,7 @@ export interface SearchSubtitlesParams {
   year?: number | null;
   seasonNumber?: number | null;
   episodeNumber?: number | null;
+  language?: 'pt-BR' | 'en';
 }
 
 export interface SubtitleSearchResult {
@@ -33,6 +34,7 @@ export interface SubtitleSearchResult {
   uploadDate: string;
   fileSizeBytes?: number;
   releaseName: string;
+  language?: string;
 }
 
 export class OpenSubtitlesService {
@@ -118,6 +120,11 @@ export class OpenSubtitlesService {
 
       const releaseName = attrs.release || firstFile.file_name || attrs.file_name || params.title;
       const downloadCount = (Number(attrs.download_count) || 0) + (Number(attrs.new_download_count) || 0);
+      const resolvedLang: 'pt-BR' | 'en' = attrs.language?.toLowerCase().startsWith('en')
+        ? 'en'
+        : params.language === 'en'
+          ? 'en'
+          : 'pt-BR';
 
       this.fallbackCache.set(firstFile.file_id, {
         imdbId: attrs.feature_details?.imdb_id ?? null,
@@ -127,6 +134,7 @@ export class OpenSubtitlesService {
         episodeNumber: attrs.feature_details?.episode_number ?? params.episodeNumber ?? null,
         title: params.title,
         releaseName,
+        language: resolvedLang,
       });
 
       parsedResults.push({
@@ -136,6 +144,7 @@ export class OpenSubtitlesService {
         uploadDate: attrs.upload_date || '',
         fileSizeBytes: firstFile.file_size || attrs.file_size || undefined,
         releaseName,
+        language: resolvedLang,
       });
     }
 
@@ -153,7 +162,7 @@ export class OpenSubtitlesService {
 
       const buildUrl = (options: { useTmdbIdOnly?: boolean; useParentTmdbId?: boolean }) => {
         const url = new URL(`${this.baseUrl}/subtitles`);
-        url.searchParams.set('languages', 'pt-br,pt');
+        url.searchParams.set('languages', params.language === 'en' ? 'en' : 'pt-br,pt');
         url.searchParams.set('order_by', 'download_count');
         url.searchParams.set('order_direction', 'desc');
 
@@ -195,10 +204,14 @@ export class OpenSubtitlesService {
         }
       }
 
+      if (results.length === 0) {
+        results = await searchLegacyOpenSubtitles(params, this.fallbackCache, this.fetchFn, this.logger);
+      }
+
       return results;
     } catch (err) {
       this.logger?.warn?.(`OpenSubtitles search failed: ${(err as Error).message}`);
-      return [];
+      return await searchLegacyOpenSubtitles(params, this.fallbackCache, this.fetchFn, this.logger);
     }
   }
 
@@ -300,10 +313,7 @@ export class OpenSubtitlesService {
       // ignore
     }
 
-    let results = await this.searchSubtitles(params);
-    if (results.length === 0) {
-      results = await searchLegacyOpenSubtitles(params, this.fallbackCache, this.fetchFn, this.logger);
-    }
+    const results = await this.searchSubtitles(params);
     if (results.length === 0) {
       return false;
     }
@@ -319,7 +329,8 @@ export class OpenSubtitlesService {
   async downloadAndWriteMultiple(
     fileIds: (number | string)[],
     baseDestPath: string,
-    fallbackContext?: Partial<FallbackSubtitleMeta>
+    fallbackContext?: Partial<FallbackSubtitleMeta>,
+    language: 'pt-BR' | 'en' = 'pt-BR'
   ): Promise<number> {
     if (!this.isConfigured() || fileIds.length === 0) {
       return 0;
@@ -328,13 +339,14 @@ export class OpenSubtitlesService {
     const dir = path.dirname(baseDestPath);
     let baseName = path.basename(baseDestPath);
 
-    baseName = baseName.replace(/\.(pt-br|pt-BR)(\.\d+)?\.srt$/i, '');
+    baseName = baseName.replace(/\.(pt-br|pt-BR|en)(\.\d+)?\.srt$/i, '');
     baseName = baseName.replace(/\.[a-zA-Z0-9]{2,4}$/, '');
 
+    const langTag = language === 'en' ? 'en' : 'pt-BR';
     let written = 0;
     for (let i = 0; i < fileIds.length; i++) {
       const fileId = fileIds[i];
-      const filename = i === 0 ? `${baseName}.pt-BR.srt` : `${baseName}.pt-BR.${i + 1}.srt`;
+      const filename = i === 0 ? `${baseName}.${langTag}.srt` : `${baseName}.${langTag}.${i + 1}.srt`;
       const targetPath = path.join(dir, filename);
       const ok = await this.downloadAndWrite(fileId, targetPath, fallbackContext);
       if (ok) {

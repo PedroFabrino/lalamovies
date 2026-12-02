@@ -625,12 +625,17 @@ export class CleanupService implements ICleanupService {
     });
 
     const sortedCandidates = this.sortCandidates(candidates);
+    const skipUnwatchedRow = this.db.select().from(systemConfig).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).get();
+    const skipUnwatched = skipUnwatchedRow ? skipUnwatchedRow.value === 'true' : true;
+    const eligibleCandidates = skipUnwatched
+      ? sortedCandidates.filter((c) => this.fullyConsumedRequestIds.has(c.id))
+      : sortedCandidates;
 
     const scheduledDeleteAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const scheduled: DownloadRequest[] = [];
     let reclaimedBytes = 0;
 
-    for (const item of sortedCandidates) {
+    for (const item of eligibleCandidates) {
       if (remainingDeficit > 0 && reclaimedBytes >= remainingDeficit) {
         break;
       }

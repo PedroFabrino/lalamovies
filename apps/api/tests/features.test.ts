@@ -63,7 +63,7 @@ describe('Feature Flags Foundation (Subtask #85)', () => {
     await app.close();
   });
 
-  it('automatically seeds all default feature flags with enabled: true', async () => {
+  it('automatically seeds all default feature flags (with automated_cleanup disabled by default)', async () => {
     const all = app.db.select().from(featureFlags).all();
     expect(all).toHaveLength(14);
 
@@ -87,7 +87,7 @@ describe('Feature Flags Foundation (Subtask #85)', () => {
     for (const flagId of expectedFlags) {
       const found = all.find((f) => f.id === flagId);
       expect(found).toBeDefined();
-      expect(Boolean(found?.enabled)).toBe(true);
+      expect(Boolean(found?.enabled)).toBe(flagId !== 'automated_cleanup');
       expect(found?.name).toBeDefined();
       expect(found?.description).toBeDefined();
       expect(['discovery', 'downloads', 'automation']).toContain(found?.category);

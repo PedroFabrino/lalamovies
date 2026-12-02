@@ -22,6 +22,11 @@
           {{ sub.releaseName }}
         </div>
         <div class="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-zinc-400">
+          <span
+            v-if="sub.language"
+            data-testid="subtitle-lang-badge"
+            class="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono text-[10px] uppercase"
+          >{{ sub.language }}</span>
           <span class="text-zinc-300 font-medium">@{{ sub.uploaderName }}</span>
           <span>•</span>
           <span class="text-violet-400 font-mono">⬇ {{ formatDownloadCount(sub.downloadCount) }}</span>

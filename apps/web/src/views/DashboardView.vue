@@ -286,7 +286,9 @@
         <DeletedRequestsList
           :items="requestsStore.deletedRequests"
           :loading="requestsStore.loadingDeleted"
+          :batch-redownloading="isBatchRedownloading"
           @redownload="openRedownloadModal"
+          @batch-redownload="handleBatchRedownload"
         />
       </section>
     </main>
@@ -377,7 +379,7 @@ const streamPlayback = useStreamPlayback({
 const {
   activeTab, setActiveTab, refreshCurrentTab,
   showSubtitleModal, subtitleTarget, openSubtitlePicker, showRedownloadModal,
-  redownloadTarget, openRedownloadModal, handleRedownloaded, itemToDelete,
+  redownloadTarget, openRedownloadModal, handleRedownloaded, isBatchRedownloading, handleBatchRedownload, itemToDelete,
   isDeleting, executeDelete, handleToggleKeep, retryingId, handleRetry,
   transcribingId, handleTranscribe,
 } = useDashboardActions();

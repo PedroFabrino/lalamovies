@@ -236,6 +236,7 @@ describe('CleanupService, Notifiers & Cron (Ticket 09)', () => {
         scheduledDeleteAt: null,
       }).run();
 
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       const scheduled = await cleanup.checkDiskAndClean();
       expect(scheduled.length).toBe(1);
       expect(scheduled[0].id).toBe('req_quota_candidate');
@@ -348,6 +349,7 @@ describe('CleanupService, Notifiers & Cron (Ticket 09)', () => {
         },
       ]).run();
 
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       const scheduled = await cleanup.checkDiskAndClean();
 
       // Expected order:
@@ -411,6 +413,7 @@ describe('CleanupService, Notifiers & Cron (Ticket 09)', () => {
         scheduledDeleteAt: null,
       }).run();
 
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       await cleanup.checkDiskAndClean();
 
       const updated = dbInstance.db
@@ -652,6 +655,7 @@ describe('CleanupService, Notifiers & Cron (Ticket 09)', () => {
         scheduledDeleteAt: null,
       }).run();
 
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       const cronJob = new CleanupCron({
         cleanupService: cleanup,
       });
@@ -1290,6 +1294,7 @@ describe('CleanupService, Notifiers & Cron (Ticket 09)', () => {
       expect(candidates[1].isFullyConsumed).toBe(false);
 
       // Check candidate scheduling via checkDiskAndClean()
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       const scheduled = await cleanup.checkDiskAndClean!();
       expect(scheduled).toHaveLength(2);
       expect(scheduled[0].id).toBe(reqConsumed);

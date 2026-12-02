@@ -202,7 +202,7 @@
                     data-testid="episode-subtitles-btn"
                     class="p-0.5 text-zinc-400 hover:text-violet-400 rounded transition cursor-pointer"
                     :title="`Subtitles for ${ep.title}`"
-                    @click.stop="$emit('open-subtitles', ep.id, `${item.title} - ${ep.title}`)"
+                    @click.stop="$emit('open-subtitles', ep.id, ep.title && ep.title !== item.title ? `${item.title} - ${ep.title}` : item.title)"
                   >
                     <Subtitles class="w-3.5 h-3.5" />
                   </button>

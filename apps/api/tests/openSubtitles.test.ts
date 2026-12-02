@@ -388,4 +388,43 @@ describe('OpenSubtitlesService', () => {
     expect(fs.existsSync(destPath)).toBe(true);
     expect(fs.readFileSync(destPath, 'utf8')).toContain('Legenda via fallback');
   });
+
+  it('falls back to rest.opensubtitles.org in searchSubtitles when v1 search returns 0 results', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ data: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ data: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => [
+          {
+            IDSubtitleFile: '1969999999',
+            SubFileName: 'Show.S01E01.srt',
+            MovieReleaseName: 'Show.S01E01.1080p',
+            SubDownloadsCnt: '42',
+            SeriesSeason: '1',
+            SeriesEpisode: '1',
+            SubDownloadLink: 'https://dl.opensubtitles.org/en/download/src-api/filead/1969999999.gz',
+          },
+        ],
+      });
+
+    const service = new OpenSubtitlesService({ apiKey: mockApiKey, fetchFn: fetchMock });
+    const results = await service.searchSubtitles({
+      title: 'Show',
+      tmdbId: '12345',
+      seasonNumber: 1,
+      episodeNumber: 1,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0].fileId).toBe(1969999999);
+    expect(results[0].releaseName).toBe('Show.S01E01.1080p');
+  });
 });

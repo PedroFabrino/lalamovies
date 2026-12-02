@@ -254,4 +254,97 @@ describe('SubtitlePickerModal.vue (#45)', () => {
 
     expect(wrapper.text()).toContain('Scrubs.S02E05.720p');
   });
+
+  it('shows English fallback banner when backend falls back to en and applies with language=en', async () => {
+    (api.get as any).mockResolvedValueOnce({
+      language: 'en',
+      fallbackUsed: true,
+      subtitles: [
+        {
+          fileId: 301,
+          uploaderName: 'EngUploader',
+          downloadCount: 90,
+          uploadDate: '2026-10-10',
+          releaseName: 'Show.S01E01.1080p',
+          language: 'en',
+        },
+      ],
+    });
+    (api.post as any).mockResolvedValueOnce({ success: true });
+
+    const wrapper = mount(SubtitlePickerModal, {
+      props: {
+        show: true,
+        requestId: 'req-anime',
+        title: 'A Certain Dark Item',
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="fallback-language-banner"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-testid="subtitle-row"]')).toHaveLength(1);
+    });
+
+    expect(wrapper.text()).toContain('Subtitles (en)');
+    expect(wrapper.find('[data-testid="subtitle-lang-badge"]').text()).toBe('en');
+
+    await wrapper.find('[data-testid="apply-row-btn"]').trigger('click');
+
+    expect(api.post).toHaveBeenCalledWith('/requests/req-anime/subtitles/fetch', {
+      fileId: 301,
+      language: 'en',
+    });
+  });
+
+  it('allows manually switching language to EN via the language selector', async () => {
+    (api.get as any).mockResolvedValueOnce({
+      language: 'pt-BR',
+      fallbackUsed: false,
+      subtitles: [
+        {
+          fileId: 401,
+          uploaderName: 'BrUploader',
+          downloadCount: 200,
+          uploadDate: '2026-10-10',
+          releaseName: 'Movie.2026.pt-BR',
+          language: 'pt-BR',
+        },
+      ],
+    });
+    (api.get as any).mockResolvedValueOnce({
+      language: 'en',
+      fallbackUsed: false,
+      subtitles: [
+        {
+          fileId: 402,
+          uploaderName: 'UsUploader',
+          downloadCount: 500,
+          uploadDate: '2026-10-10',
+          releaseName: 'Movie.2026.EN',
+          language: 'en',
+        },
+      ],
+    });
+
+    const wrapper = mount(SubtitlePickerModal, {
+      props: {
+        show: true,
+        requestId: 'req-movie',
+        title: 'Movie',
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-testid="subtitle-row"]')).toHaveLength(1);
+    });
+
+    await wrapper.find('[data-testid="lang-en-btn"]').trigger('click');
+
+    await vi.waitFor(() => {
+      expect(api.get).toHaveBeenLastCalledWith(
+        `/requests/req-movie/subtitles?title=Movie&language=en`
+      );
+      expect(wrapper.text()).toContain('Movie.2026.EN');
+    });
+  });
 });

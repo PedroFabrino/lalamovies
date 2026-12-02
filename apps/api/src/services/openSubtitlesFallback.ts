@@ -13,6 +13,7 @@ export interface FallbackSubtitleMeta {
   title?: string;
   releaseName?: string;
   directDownloadUrl?: string;
+  language?: 'pt-BR' | 'en';
 }
 
 interface LegacySubtitleItem {
@@ -61,11 +62,13 @@ export async function searchLegacyOpenSubtitles(
   logger?: OpenSubtitlesOptions['logger']
 ): Promise<SubtitleSearchResult[]> {
   try {
+    const sublanguageid = params.language === 'en' ? 'eng' : 'pob';
+    const resolvedLang: 'pt-BR' | 'en' = params.language === 'en' ? 'en' : 'pt-BR';
     const url = buildLegacySearchUrl({
       episode: params.episodeNumber,
       query: params.title,
       season: params.seasonNumber,
-      sublanguageid: 'pob',
+      sublanguageid,
     });
 
     const res = await fetchFn(url, {
@@ -105,6 +108,7 @@ export async function searchLegacyOpenSubtitles(
         title: params.title,
         releaseName,
         directDownloadUrl: item.SubDownloadLink,
+        language: resolvedLang,
       });
 
       results.push({
@@ -114,6 +118,7 @@ export async function searchLegacyOpenSubtitles(
         uploadDate: item.SubAddDate || '',
         fileSizeBytes: Number(item.SubSize) || undefined,
         releaseName,
+        language: resolvedLang,
       });
     }
 
@@ -136,9 +141,10 @@ export async function downloadFromLegacyOpenSubtitles(
     let downloadUrl = meta?.directDownloadUrl;
 
     if (!downloadUrl) {
+      const sublanguageid = meta?.language === 'en' ? 'eng' : 'pob';
       const candidateUrls: string[] = [];
       if (meta?.imdbId) {
-        candidateUrls.push(buildLegacySearchUrl({ imdbid: meta.imdbId, sublanguageid: 'pob' }));
+        candidateUrls.push(buildLegacySearchUrl({ imdbid: meta.imdbId, sublanguageid }));
       }
       if (meta?.parentImdbId && meta.seasonNumber != null && meta.episodeNumber != null) {
         candidateUrls.push(
@@ -146,7 +152,7 @@ export async function downloadFromLegacyOpenSubtitles(
             episode: meta.episodeNumber,
             imdbid: meta.parentImdbId,
             season: meta.seasonNumber,
-            sublanguageid: 'pob',
+            sublanguageid,
           })
         );
       }
@@ -156,7 +162,7 @@ export async function downloadFromLegacyOpenSubtitles(
             episode: meta.episodeNumber,
             query: meta.title,
             season: meta.seasonNumber,
-            sublanguageid: 'pob',
+            sublanguageid,
           })
         );
       }
