@@ -16,6 +16,7 @@ export interface CreateWaitlistBody {
   requesterEmail?: string | null;
   tmdbReleaseDate?: string | null;
   notifyBeforeDownload?: boolean;
+  smart?: boolean;
 }
 
 export function normalizeTitle(value?: string | null): string {

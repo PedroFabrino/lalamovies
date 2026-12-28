@@ -1,6 +1,7 @@
 import { FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { systemConfig } from '../../db/schema';
+import { SMART_INITIAL_KEY, SMART_TRIGGER_KEY, validateSmartSettings } from '../../utils/smartDownloads';
 
 export const adminConfigRoutes: FastifyPluginAsync = async (app) => {
   // GET /admin/config — returns all system_config key-value pairs
@@ -62,6 +63,16 @@ export const adminConfigRoutes: FastifyPluginAsync = async (app) => {
           });
         }
       }
+    }
+
+    if (SMART_INITIAL_KEY in updates || SMART_TRIGGER_KEY in updates) {
+      const stored = (key: string) =>
+        app.db.select().from(systemConfig).where(eq(systemConfig.key, key)).get()?.value;
+      const message = validateSmartSettings(
+        SMART_INITIAL_KEY in updates ? updates[SMART_INITIAL_KEY] : stored(SMART_INITIAL_KEY),
+        SMART_TRIGGER_KEY in updates ? updates[SMART_TRIGGER_KEY] : stored(SMART_TRIGGER_KEY)
+      );
+      if (message) return reply.status(400).send({ error: 'Bad Request', message });
     }
 
     for (const [key, val] of Object.entries(updates)) {

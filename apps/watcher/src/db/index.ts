@@ -55,7 +55,11 @@ export function initWatcherDatabase(dbPath?: string): { db: WatcherDatabase; sql
       cancelled_at TEXT,
       cancelled_by TEXT,
       grace_override_hours INTEGER,
-      last_check_result TEXT
+      last_check_result TEXT,
+      smart INTEGER NOT NULL DEFAULT 0,
+      smart_start_episode INTEGER,
+      smart_since TEXT,
+      smart_waiting INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS waitlist_co_requesters (
@@ -100,6 +104,19 @@ export function initWatcherDatabase(dbPath?: string): { db: WatcherDatabase; sql
     sqlite.exec(`ALTER TABLE watch_requests ADD COLUMN last_check_result TEXT;`);
   } catch {
     // Column already exists
+  }
+
+  for (const column of [
+    'smart INTEGER NOT NULL DEFAULT 0',
+    'smart_start_episode INTEGER',
+    'smart_since TEXT',
+    'smart_waiting INTEGER NOT NULL DEFAULT 0',
+  ]) {
+    try {
+      sqlite.exec(`ALTER TABLE watch_requests ADD COLUMN ${column};`);
+    } catch {
+      // Column already exists
+    }
   }
 
   // Startup self-healing: recover any entries stuck in 'error' back to 'checking'

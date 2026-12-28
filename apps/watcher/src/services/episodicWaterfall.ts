@@ -1,4 +1,5 @@
 import type { WatchRequest } from '../db/schema';
+import { withEntryLock } from '../utils/entryLock';
 
 export interface WaterfallPollResult {
   notified: boolean;
@@ -47,6 +48,14 @@ export interface WaterfallResult {
  * the season completes, or maxIterations is reached.
  */
 export async function executeEpisodicWaterfall(deps: WaterfallDeps): Promise<WaterfallResult> {
+  // Smart entries can be picked up by several jobs at once. The lock covers the
+  // whole run, because an advance in the middle of another run skips an episode.
+  return deps.initialEntry?.smart
+    ? withEntryLock(deps.entryId, () => runWaterfall(deps))
+    : runWaterfall(deps);
+}
+
+async function runWaterfall(deps: WaterfallDeps): Promise<WaterfallResult> {
   const { entryId, initialEntry, skipFirstAdvance, advance, poll, logger, maxIterations = 24 } = deps;
 
   if (initialEntry && initialEntry.mediaType !== 'tv_show' && initialEntry.mediaType !== 'anime') {

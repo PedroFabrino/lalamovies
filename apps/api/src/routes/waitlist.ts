@@ -11,6 +11,7 @@ interface WaitlistRequestBody {
   mediaType?: string;
   targetEpisode?: number | null;
   seasonNumber?: number | null;
+  smart?: boolean;
   title?: string;
   metadataId?: string;
   requesterUsername?: string;
@@ -207,7 +208,7 @@ async function forwardToWatcher(request: FastifyRequest, reply: FastifyReply, su
             message: `"${postBody.title || matched.title}" is already in your library or download queue.`,
           });
         }
-      } else if (postBody.mediaType && ['tv_show', 'anime'].includes(postBody.mediaType)) {
+      } else if (postBody.smart !== true && postBody.mediaType && ['tv_show', 'anime'].includes(postBody.mediaType)) {
         const season = postBody.seasonNumber ?? 1;
         const episode = postBody.targetEpisode ?? 1;
 

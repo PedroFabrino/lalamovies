@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { isUnchanged, unchanged } from '../utils/entryGuard';
 import { WatcherDatabase } from '../db';
 import { watchRequests, WatchRequest } from '../db/schema';
 import { deleteDiscordMessage } from './notifications';
@@ -47,6 +48,8 @@ export class EpisodicTrackingService {
       } catch (err: unknown) {
         this.logger?.warn(`Failed to delete Discord message for entry ${entryId}: ${(err as Error).message}`);
       }
+      // advanceEntry reads the row again, so a change made meanwhile would be advanced.
+      if (!isUnchanged(this.db, entry)) return null;
     }
 
     if (entry.mediaType === 'tv_show' || entry.mediaType === 'anime') {
@@ -54,15 +57,15 @@ export class EpisodicTrackingService {
       return this.advanceEntry(entry.id, newTriggeredCount);
     }
 
-    return this.completeEntry(entry.id);
+    return this.completeEntry(entry.id, { condition: unchanged(entry) });
   }
 
   private completeEntry(
     id: string,
-    options?: { triggeredCount?: number }
+    options?: { triggeredCount?: number; condition?: ReturnType<typeof unchanged> }
   ): WatchRequest | null {
     const now = new Date().toISOString();
-    this.db
+    const { changes } = this.db
       .update(watchRequests)
       .set({
         status: 'completed',
@@ -75,8 +78,9 @@ export class EpisodicTrackingService {
         prowlarrReleaseScore: null,
         updatedAt: now,
       })
-      .where(eq(watchRequests.id, id))
+      .where(options?.condition ?? eq(watchRequests.id, id))
       .run();
+    if (changes === 0) return null;
 
     return this.db.select().from(watchRequests).where(eq(watchRequests.id, id)).get() || null;
   }
@@ -105,7 +109,7 @@ export class EpisodicTrackingService {
 
     if (!this.tmdbApiKey) {
       this.logger?.warn('EpisodicTracking: TMDB_API_KEY is not configured; leaving status as triggered');
-      this.db
+      const { changes } = this.db
         .update(watchRequests)
         .set({
           status: 'triggered',
@@ -114,8 +118,9 @@ export class EpisodicTrackingService {
           discordMessageId: null,
           updatedAt: now,
         })
-        .where(eq(watchRequests.id, entry.id))
+        .where(unchanged(entry))
         .run();
+      if (changes === 0) return null;
 
       return this.db.select().from(watchRequests).where(eq(watchRequests.id, entry.id)).get() || null;
     }
@@ -141,7 +146,7 @@ export class EpisodicTrackingService {
         );
         const fallbackStatus = entry.targetEpisode != null ? 'checking' : 'triggered';
         const fallbackTarget = entry.targetEpisode != null ? entry.targetEpisode + 1 : entry.targetEpisode;
-        this.db
+        const { changes } = this.db
           .update(watchRequests)
           .set({
             status: fallbackStatus,
@@ -155,8 +160,9 @@ export class EpisodicTrackingService {
             discordMessageId: null,
             updatedAt: now,
           })
-          .where(eq(watchRequests.id, entry.id))
+          .where(unchanged(entry))
           .run();
+        if (changes === 0) return null;
         return this.db.select().from(watchRequests).where(eq(watchRequests.id, entry.id)).get() || null;
       }
 
@@ -214,7 +220,7 @@ export class EpisodicTrackingService {
         const today = new Date().toISOString().slice(0, 10);
         const nextStatus = nextEpAirDate && nextEpAirDate > today ? 'pending_release' : 'checking';
 
-        this.db
+        const { changes } = this.db
           .update(watchRequests)
           .set({
             status: nextStatus,
@@ -229,14 +235,19 @@ export class EpisodicTrackingService {
             discordMessageId: null,
             updatedAt: now,
           })
-          .where(eq(watchRequests.id, entry.id))
+          .where(unchanged(entry))
           .run();
+        if (changes === 0) return null;
 
         this.logger?.info(
           `EpisodicTracking: advanced "${entry.title}" to episode ${nextTargetEpisode} (${newTriggeredCount}/${episodeCount}). Status -> checking.`
         );
       } else {
-        this.completeEntry(entry.id, { triggeredCount: newTriggeredCount });
+        const completed = this.completeEntry(entry.id, {
+          triggeredCount: newTriggeredCount,
+          condition: unchanged(entry),
+        });
+        if (!completed) return null;
 
         this.logger?.info(
           `EpisodicTracking: completed season for "${entry.title}" (${newTriggeredCount}/${episodeCount} episodes). Status -> completed.`
@@ -248,7 +259,7 @@ export class EpisodicTrackingService {
       this.logger?.error(`EpisodicTracking: error advancing episodic tracking for "${entry.title}":`, err);
       const fallbackStatus = entry.targetEpisode != null ? 'checking' : 'triggered';
       const fallbackTarget = entry.targetEpisode != null ? entry.targetEpisode + 1 : entry.targetEpisode;
-      this.db
+      const { changes } = this.db
         .update(watchRequests)
         .set({
           status: fallbackStatus,
@@ -262,8 +273,9 @@ export class EpisodicTrackingService {
           discordMessageId: null,
           updatedAt: now,
         })
-        .where(eq(watchRequests.id, entry.id))
+        .where(unchanged(entry))
         .run();
+      if (changes === 0) return null;
       return this.db.select().from(watchRequests).where(eq(watchRequests.id, entry.id)).get() || null;
     }
   }

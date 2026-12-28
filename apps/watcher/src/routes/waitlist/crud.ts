@@ -308,6 +308,12 @@ export const waitlistCrudRoutes: FastifyPluginAsync = async (app) => {
         discordMessageId: null,
         lastCheckResult: null,
         updatedAt: now,
+        // Moving a Smart entry restarts it at the new episode.
+        ...(entry.smart
+          ? newEpisode === null
+            ? { smart: false, smartWaiting: false }
+            : { smartStartEpisode: newEpisode, smartSince: now, smartWaiting: false, triggeredCount: 0 }
+          : {}),
       })
       .where(eq(watchRequests.id, id))
       .run();

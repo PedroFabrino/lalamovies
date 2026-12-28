@@ -96,6 +96,8 @@ export async function triggerNextSeasonWaitlist(params: WaitlistTriggerParams): 
 
 export async function advanceWaitlistIfNeeded(params: {
   waitlistId?: string;
+  /** The downloaded episode, so the watcher does not advance past it twice. */
+  episodeNumber?: number | null;
   watcherUrl?: string | (() => string | undefined);
   serviceApiKey?: string | (() => string | undefined);
   logger?: { warn: (msg: string | object, ...args: unknown[]) => void };
@@ -105,6 +107,7 @@ export async function advanceWaitlistIfNeeded(params: {
     endpoint: `/waitlist/${encodeURIComponent(params.waitlistId)}/advance`,
     watcherUrl: params.watcherUrl,
     serviceApiKey: params.serviceApiKey,
+    ...(typeof params.episodeNumber === 'number' ? { body: { episodeNumber: params.episodeNumber } } : {}),
     actionDescription: 'advance waitlist entry',
     logger: params.logger,
   });
@@ -124,6 +127,7 @@ export function triggerWaitlistActions(params: {
   if (params.waitlistId) {
     advanceWaitlistIfNeeded({
       waitlistId: params.waitlistId,
+      episodeNumber: params.waitlistParams.episodeNumber,
       watcherUrl: params.watcherUrl,
       serviceApiKey: params.serviceApiKey,
       logger: params.logger,

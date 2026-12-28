@@ -2,6 +2,7 @@ import cron, { ScheduledTask } from 'node-cron';
 import { and, eq, isNotNull, isNull, lte } from 'drizzle-orm';
 import { WatcherDatabase } from '../db';
 import { watchRequests, WatchRequest } from '../db/schema';
+import { unchanged } from '../utils/entryGuard';
 import { fetchAirDate, AirDateFetcherLogger } from './airDateFetcher';
 
 export type ReleaseGatingLogger = AirDateFetcherLogger;
@@ -136,17 +137,17 @@ export class ReleaseGatingService {
         if (foundAirDate) {
           const newStatus = foundAirDate <= currentDay ? 'checking' : 'pending_release';
 
-          this.db
+          const { changes } = this.db
             .update(watchRequests)
             .set({
               tmdbReleaseDate: foundAirDate,
               status: newStatus,
               updatedAt: now,
             })
-            .where(eq(watchRequests.id, entry.id))
+            .where(unchanged(entry))
             .run();
 
-          updatedCount++;
+          updatedCount += changes;
         }
       } catch (err) {
         this.logger?.warn?.(`Failed checking unconfirmed season for entry ${entry.id}: ${(err as Error).message}`);
@@ -161,7 +162,7 @@ export class ReleaseGatingService {
     today?: string
   ): Promise<{
     healed: boolean;
-    status: 'pending_release' | 'checking';
+    status: WatchRequest['status'];
     tmdbReleaseDate: string | null;
     message: string;
   }> {
@@ -174,18 +175,28 @@ export class ReleaseGatingService {
       entry.metadataSource
     );
     const now = new Date().toISOString();
+    const keepCurrent = () => {
+      const current = this.db.select().from(watchRequests).where(eq(watchRequests.id, entry.id)).get() ?? entry;
+      return {
+        healed: false,
+        status: current.status,
+        tmdbReleaseDate: current.tmdbReleaseDate,
+        message: 'Entry changed during the check',
+      };
+    };
 
     if (upstreamDate) {
       const newStatus = upstreamDate <= currentDay ? 'checking' : 'pending_release';
-      this.db
+      const { changes } = this.db
         .update(watchRequests)
         .set({
           tmdbReleaseDate: upstreamDate,
           status: newStatus,
           updatedAt: now,
         })
-        .where(eq(watchRequests.id, entry.id))
+        .where(unchanged(entry))
         .run();
+      if (changes === 0) return keepCurrent();
 
       return {
         healed: false,
@@ -197,15 +208,16 @@ export class ReleaseGatingService {
       };
     } else {
       const wasCorrupted = entry.tmdbReleaseDate !== null || entry.status === 'checking';
-      this.db
+      const { changes } = this.db
         .update(watchRequests)
         .set({
           tmdbReleaseDate: null,
           status: 'pending_release',
           updatedAt: now,
         })
-        .where(eq(watchRequests.id, entry.id))
+        .where(unchanged(entry))
         .run();
+      if (changes === 0) return keepCurrent();
 
       return {
         healed: wasCorrupted,

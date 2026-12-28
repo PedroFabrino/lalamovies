@@ -6,45 +6,28 @@ import { WatcherProwlarrService } from '../services/prowlarr';
 import { sendWaitlistNotification, deleteDiscordMessage } from '../services/notifications';
 import { ReleaseGatingService } from '../services/releaseGating';
 import { resolveTitleAliases } from '../services/titleAliasResolver';
-import { computeGraceHours } from '../utils/gracePeriod';
+import { resolveGraceOverrideHours } from '../utils/resolveGraceOverride';
 import { evaluateCandidatesDiagnostic } from '../utils/candidateDiagnostics';
-import { isQualifiedPreferred } from '../utils/preferredIndexer';
+import { isUnchanged, unchanged } from '../utils/entryGuard';
+import { withEntryLock } from '../utils/entryLock';
+import type {
+  PollEntryOptions,
+  PollEntryResult,
+  WatcherPollerLogger,
+  WatcherPollerOptions,
+} from './watcherPollerTypes';
+import type { SmartGate } from '../services/smartGate';
 import type { AutoDownloadSubmitter } from './autoDownloadSubmitter';
 
-export interface WatcherPollerLogger {
-  info: (msg: string | object, ...args: unknown[]) => void;
-  warn: (msg: string | object, ...args: unknown[]) => void;
-  error: (msg: string | object, err?: unknown) => void;
-}
+export type { PollEntryOptions, PollEntryResult, WatcherPollerLogger, WatcherPollerOptions };
 
-export interface WatcherPollerOptions {
-  db: WatcherDatabase;
-  prowlarrService: WatcherProwlarrService;
-  submitter?: AutoDownloadSubmitter;
-  pollIntervalHours?: number;
-  schedule?: string;
-  magicLinkSecret?: string;
-  webhookUrl?: string;
-  frontendUrl?: string;
-  graceHours?: number;
-  movieGraceHours?: number;
-  episodeGraceHours?: number;
-  newReleaseThresholdDays?: number;
-  releaseGatingService?: ReleaseGatingService;
-  tmdbApiKey?: string;
-  logger?: WatcherPollerLogger;
-  mainApiUrl?: string;
-  isWaitlistEnabled?: () => Promise<boolean> | boolean;
-}
-
-export interface PollEntryOptions {
-  fromWaterfall?: boolean;
-}
+const CHANGED_DURING_SEARCH = { notified: false, diagnostic: 'Entry changed during the search' };
 
 export class WatcherPoller {
   private db: WatcherDatabase;
   private prowlarr: WatcherProwlarrService;
   private submitter?: AutoDownloadSubmitter;
+  private smartGate?: SmartGate;
   private logger?: WatcherPollerLogger;
   private schedule: string;
   private magicLinkSecret?: string;
@@ -65,6 +48,7 @@ export class WatcherPoller {
     this.db = options.db;
     this.prowlarr = options.prowlarrService;
     this.submitter = options.submitter;
+    this.smartGate = options.smartGate;
     this.logger = options.logger;
     this.magicLinkSecret = options.magicLinkSecret;
     this.webhookUrl = options.webhookUrl;
@@ -103,7 +87,7 @@ export class WatcherPoller {
     this.submitter = submitter;
   }
 
-  private async checkWaitlistEnabled(): Promise<boolean> {
+  async checkWaitlistEnabled(): Promise<boolean> {
     if (this.isWaitlistEnabledChecker) {
       return await this.isWaitlistEnabledChecker();
     }
@@ -198,10 +182,33 @@ export class WatcherPoller {
     }
   }
 
-  async pollEntry(
-    entry: WatchRequest,
-    options?: PollEntryOptions
-  ): Promise<{ notified: boolean; triggered?: boolean; diagnostic: string }> {
+  async pollEntry(entry: WatchRequest, options?: PollEntryOptions): Promise<PollEntryResult> {
+    if (!entry.smart) return this.searchEntry(entry, options);
+    // The waterfall already holds the lock.
+    return options?.fromWaterfall
+      ? this.pollSmartEntry(entry, options)
+      : withEntryLock(entry.id, () => this.pollSmartEntry(entry, options));
+  }
+
+  private async pollSmartEntry(entry: WatchRequest, options?: PollEntryOptions): Promise<PollEntryResult> {
+    // An entry just converted from normal tracking may still have its old submission in flight.
+    for (let i = 0; i < 240 && this.submitter?.isEntrySubmitting(entry.id); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    const current = this.db.select().from(watchRequests).where(eq(watchRequests.id, entry.id)).get();
+    if (!current || current.status !== 'checking' || current.targetEpisode !== entry.targetEpisode) {
+      return { notified: false, diagnostic: 'Entry changed since it was read' };
+    }
+    if (current.smart) {
+      const decision = await this.smartGate?.evaluate(current);
+      if (!decision?.allowed) {
+        return { notified: false, diagnostic: decision?.message ?? 'Smart downloads are not configured' };
+      }
+    }
+    return this.searchEntry(current, options);
+  }
+
+  private async searchEntry(entry: WatchRequest, options?: PollEntryOptions): Promise<PollEntryResult> {
     if (this.submitter?.isEntrySubmitting(entry.id)) {
       return { notified: false, diagnostic: 'Submission already in progress' };
     }
@@ -232,7 +239,7 @@ export class WatcherPoller {
           lastCheckResult: diagnostic,
           updatedAt: now,
         })
-        .where(eq(watchRequests.id, entry.id))
+        .where(unchanged(entry))
         .run();
       this.logger?.info(
         { title: entry.title, diagnostic, entryId: entry.id },
@@ -248,45 +255,19 @@ export class WatcherPoller {
 
     const winner = qualifying[0];
 
-    let graceOverrideHours = entry.graceOverrideHours;
-    if (graceOverrideHours === null || graceOverrideHours === undefined) {
-      if (isQualifiedPreferred(winner)) {
-        graceOverrideHours = 0;
-      } else {
-        try {
-          if (this.releaseGating) {
-            const fetchedDate = await this.releaseGating.fetchReleaseDate(
-              entry.mediaType as 'movie' | 'tv_show' | 'anime',
-              entry.metadataId,
-              entry.seasonNumber,
-              entry.targetEpisode
-            );
-            if (fetchedDate) {
-              graceOverrideHours = computeGraceHours(entry.mediaType, fetchedDate, {
-                movieGraceHours: this.movieGraceHours,
-                episodeGraceHours: this.episodeGraceHours,
-                thresholdDays: this.newReleaseThresholdDays,
-              });
-            } else {
-              this.logger?.warn(`TMDB release date not found for "${entry.title}", defaulting grace to ${this.episodeGraceHours}h`);
-              graceOverrideHours = this.episodeGraceHours;
-            }
-          } else {
-            this.logger?.warn(`No release gating service available to fetch TMDB date for "${entry.title}", defaulting grace to ${this.episodeGraceHours}h`);
-            graceOverrideHours = this.episodeGraceHours;
-          }
-        } catch (err) {
-          this.logger?.warn(`Failed to fetch TMDB release date for "${entry.title}": ${(err as Error).message}`);
-          graceOverrideHours = this.episodeGraceHours;
-        }
-      }
-    }
+    const graceOverrideHours = await resolveGraceOverrideHours(entry, winner, {
+      releaseGating: this.releaseGating,
+      movieGraceHours: this.movieGraceHours,
+      episodeGraceHours: this.episodeGraceHours,
+      newReleaseThresholdDays: this.newReleaseThresholdDays,
+      logger: this.logger,
+    });
 
     const effectiveGraceHours = graceOverrideHours ?? this.graceHours;
 
     // Zero-grace immediate execution: submit right away without sending "Auto-downloading in 0 hours" prompt
     if (effectiveGraceHours === 0 && this.submitter) {
-      this.db
+      const { changes } = this.db
         .update(watchRequests)
         .set({
           status: 'notified',
@@ -298,8 +279,9 @@ export class WatcherPoller {
           graceOverrideHours: 0,
           lastCheckResult: diagnostic,
         })
-        .where(eq(watchRequests.id, entry.id))
+        .where(unchanged(entry))
         .run();
+      if (changes === 0) return CHANGED_DURING_SEARCH;
 
       const updatedEntry = this.db
         .select()
@@ -310,6 +292,7 @@ export class WatcherPoller {
       if (updatedEntry) {
         const submitResult = await this.submitter.submitEntry(updatedEntry, {
           fromWaterfall: options?.fromWaterfall,
+          lockHeld: true,
           sendStartedNotification: true,
         });
         return {
@@ -322,6 +305,7 @@ export class WatcherPoller {
 
     let discordMessageId: string | null = null;
     const secret = this.magicLinkSecret || process.env.MAGIC_LINK_SECRET || 'magic-link-secret-default-change-me';
+    if (!isUnchanged(this.db, entry)) return CHANGED_DURING_SEARCH;
     if (secret) {
       try {
         if (entry.discordMessageId) {
@@ -351,7 +335,7 @@ export class WatcherPoller {
       }
     }
 
-    this.db
+    const { changes } = this.db
       .update(watchRequests)
       .set({
         status: 'notified',
@@ -364,8 +348,9 @@ export class WatcherPoller {
         graceOverrideHours,
         lastCheckResult: diagnostic,
       })
-      .where(eq(watchRequests.id, entry.id))
+      .where(unchanged(entry))
       .run();
+    if (changes === 0) return CHANGED_DURING_SEARCH;
 
     this.logger?.info(`Watcher: found qualifying release for "${entry.title}" (score: ${winner.score}, seeders: ${winner.seeders}). Status -> notified.`);
     return { notified: true, triggered: false, diagnostic };

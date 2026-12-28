@@ -122,6 +122,23 @@ export const requestEpisodes = sqliteTable(
   ]
 );
 
+/** Watch progress for Smart downloads. Outlives the files, which cleanup deletes. */
+export const smartWatchedEpisodes = sqliteTable(
+  'smart_watched_episodes',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    metadataId: text('metadata_id').notNull(),
+    seasonNumber: integer('season_number').notNull(),
+    episodeNumber: integer('episode_number').notNull(),
+    watchedAt: text('watched_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.metadataId, table.seasonNumber, table.episodeNumber] }),
+  ]
+);
+
 export const systemConfig = sqliteTable('system_config', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),

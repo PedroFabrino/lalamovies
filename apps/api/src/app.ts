@@ -14,6 +14,7 @@ import { adminRoutes } from './routes/admin';
 import { discoveryRoutes } from './routes/discovery';
 import { wsRoutes } from './routes/ws';
 import { waitlistRoutes } from './routes/waitlist';
+import { smartRoutes } from './routes/smart';
 import { streamsRoutes } from './routes/streams';
 import { libraryRoutes } from './routes/library';
 import { internalRoutes } from './routes/internal';
@@ -97,6 +98,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.register(discoveryRoutes, { prefix: '/api/discovery' });
   app.register(waitlistRoutes, { prefix: '/waitlist' });
   app.register(waitlistRoutes, { prefix: '/api/waitlist' });
+  app.register(smartRoutes, { prefix: '/smart' });
   app.register(streamsRoutes, { prefix: '/streams' });
   app.register(streamsRoutes, { prefix: '/api/streams' });
   app.register(libraryRoutes, { prefix: '/library' });

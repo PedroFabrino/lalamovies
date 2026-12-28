@@ -44,6 +44,8 @@ describe('Database Schema & Migrations', () => {
       anime_include_adult: 'false',
       cleanup_skip_unwatched: 'true',
       cleanup_watched_retention_days: '14',
+      smart_initial_episodes: '3',
+      smart_watch_trigger: '1',
     });
   });
 

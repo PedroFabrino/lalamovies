@@ -46,4 +46,13 @@ describe('Admin cleanup config validation', () => {
   it.each([0, 30])('accepts cleanup_watched_retention_days = %i', async (days) => {
     expect((await putRetentionDays(days)).statusCode).toBe(200);
   });
+
+  it('checks the Smart settings as a pair, against the stored value when only one is sent', async () => {
+    const put = async (payload: Record<string, unknown>) =>
+      (await app.inject({ method: 'PUT', url: '/admin/config', cookies: { token: adminCookie }, payload })).statusCode;
+    expect(await put({ smart_watch_trigger: 4 })).toBe(400);
+    expect(await put({ smart_initial_episodes: 5, smart_watch_trigger: 4 })).toBe(200);
+    expect(await put({ smart_initial_episodes: 3 })).toBe(400);
+    expect(await put({ smart_watch_trigger: 5 })).toBe(200);
+  });
 });

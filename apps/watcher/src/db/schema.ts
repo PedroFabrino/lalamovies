@@ -39,6 +39,10 @@ export const watchRequests = sqliteTable('watch_requests', {
   cancelledBy: text('cancelled_by'),
   graceOverrideHours: integer('grace_override_hours'),
   lastCheckResult: text('last_check_result'),
+  smart: integer('smart', { mode: 'boolean' }).notNull().default(false),
+  smartStartEpisode: integer('smart_start_episode'),
+  smartSince: text('smart_since'),
+  smartWaiting: integer('smart_waiting', { mode: 'boolean' }).notNull().default(false),
 });
 
 export type WatchRequest = typeof watchRequests.$inferSelect;

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { watchRequests, WatchRequest, waitlistCoRequesters } from '../../db/schema';
 import { evaluateInitialStatus } from '../../services/releaseGating';
 import { computeGraceHours } from '../../utils/gracePeriod';
+import { applySmartJoin, isSmartRequest, startSmartEntry } from './smart';
 import { CreateWaitlistBody, normalizeTitle } from './types';
 
 export const waitlistCreateRoutes: FastifyPluginAsync = async (app) => {
@@ -51,21 +52,25 @@ export const waitlistCreateRoutes: FastifyPluginAsync = async (app) => {
     const effectiveSeason = body.seasonNumber ?? (body.mediaType === 'movie' ? null : 1);
     const effectiveTargetEpisode = body.mediaType === 'movie'
       ? null
-      : (body.targetEpisode !== undefined ? body.targetEpisode : (body.isNextSeason ? null : 1));
+      : (body.targetEpisode !== undefined ? body.targetEpisode : (body.isNextSeason ? null : 1)) ??
+        (isSmartRequest(body) ? 1 : null);
 
     // Guard 3: Cross-user duplicate active waitlist check with asymmetry and title normalization
     const isBodySeries = body.mediaType === 'tv_show' || body.mediaType === 'anime';
+    // An errored entry heals on a later poll, so a Smart request has to settle it too.
+    const activeStatuses: WatchRequest['status'][] = ['pending_release', 'checking', 'notified', 'triggered'];
+    if (isSmartRequest(body)) activeStatuses.push('error');
     const activeEntries = app.db
       .select()
       .from(watchRequests)
-      .where(
-        inArray(watchRequests.status, ['pending_release', 'checking', 'notified', 'triggered'])
-      )
+      .where(inArray(watchRequests.status, activeStatuses))
       .all();
 
     const normBodyTitle = body.title ? normalizeTitle(body.title) : '';
 
     const candidateEntries = activeEntries.filter((e) => {
+      // Joining someone else's errored entry would leave this user without downloads.
+      if (e.status === 'error' && e.userId !== userId) return false;
       const isEntrySeries = e.mediaType === 'tv_show' || e.mediaType === 'anime';
       if (isBodySeries !== isEntrySeries) {
         return false;
@@ -125,8 +130,38 @@ export const waitlistCreateRoutes: FastifyPluginAsync = async (app) => {
       }
     }
 
+    const resolveStatus = async (): Promise<Pick<WatchRequest, 'status' | 'tmdbReleaseDate'>> => {
+      if (body.status || !app.releaseGating) {
+        return { status: body.status || 'checking', tmdbReleaseDate: null };
+      }
+      try {
+        const fetchedDate = body.tmdbReleaseDate !== undefined
+          ? body.tmdbReleaseDate
+          : await app.releaseGating.fetchReleaseDate(
+              body.mediaType,
+              body.metadataId,
+              body.seasonNumber,
+              effectiveTargetEpisode,
+              body.metadataSource
+            );
+        const evaluated = evaluateInitialStatus(fetchedDate, undefined, Boolean(body.isNextSeason));
+        return { status: evaluated.status, tmdbReleaseDate: evaluated.tmdbReleaseDate };
+      } catch (err) {
+        app.log.warn(err, 'Failed to fetch release date from metadata API, defaulting to pending_release');
+        return { status: 'pending_release', tmdbReleaseDate: null };
+      }
+    };
+
     if (matchingEntry) {
       const now = new Date().toISOString();
+      matchingEntry = await applySmartJoin(app, {
+        entry: matchingEntry,
+        sameSeason: candidateEntries.filter((e) => (e.seasonNumber ?? 1) === effectiveSeason),
+        body,
+        userId,
+        startEpisode: effectiveTargetEpisode,
+        resolveStatus,
+      });
       if (matchingEntry.userId !== userId) {
         // Add submitting user to waitlist_co_requesters if not already present
         const existingCoReq = app.db
@@ -167,31 +202,10 @@ export const waitlistCreateRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const now = new Date().toISOString();
-    let initialStatus: WatchRequest['status'] = body.status || 'checking';
-    let tmdbReleaseDate: string | null = null;
+    const { status: initialStatus, tmdbReleaseDate } = await resolveStatus();
+    const smart = isSmartRequest(body);
 
-    if (!body.status && app.releaseGating) {
-      try {
-        const fetchedDate = body.tmdbReleaseDate !== undefined
-          ? body.tmdbReleaseDate
-          : await app.releaseGating.fetchReleaseDate(
-              body.mediaType,
-              body.metadataId,
-              body.seasonNumber,
-              effectiveTargetEpisode,
-              body.metadataSource
-            );
-        const evaluated = evaluateInitialStatus(fetchedDate, undefined, Boolean(body.isNextSeason));
-        initialStatus = evaluated.status;
-        tmdbReleaseDate = evaluated.tmdbReleaseDate;
-      } catch (err) {
-        app.log.warn(err, 'Failed to fetch release date from metadata API, defaulting to pending_release');
-        initialStatus = 'pending_release';
-        tmdbReleaseDate = null;
-      }
-    }
-
-    const notifyBeforeDownload = body.notifyBeforeDownload ?? false;
+    const notifyBeforeDownload = !smart && (body.notifyBeforeDownload ?? false);
     let graceOverrideHours: number;
 
     if (!notifyBeforeDownload) {
@@ -236,9 +250,14 @@ export const waitlistCreateRoutes: FastifyPluginAsync = async (app) => {
       cancelledBy: null,
       graceOverrideHours,
       lastCheckResult: null,
+      smart,
+      smartStartEpisode: smart ? effectiveTargetEpisode : null,
+      smartSince: smart ? now : null,
+      smartWaiting: false,
     };
 
     app.db.insert(watchRequests).values(newEntry).run();
+    if (smart) startSmartEntry(app, newEntry);
 
     return reply.status(201).send({
       entry: { ...newEntry, coRequesterCount: 0 },

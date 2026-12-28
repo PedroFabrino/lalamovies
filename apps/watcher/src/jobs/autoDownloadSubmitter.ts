@@ -9,6 +9,8 @@ import {
 } from '../services/notifications';
 import { EpisodicTrackingService } from '../services/episodicTracking';
 import { executeEpisodicWaterfall } from '../services/episodicWaterfall';
+import { withEntryLock } from '../utils/entryLock';
+import { isUnchanged, unchanged } from '../utils/entryGuard';
 import type { WatcherPoller } from './watcherPoller';
 
 export interface AutoDownloadSubmitterLogger {
@@ -34,7 +36,11 @@ export interface AutoDownloadSubmitterOptions {
 export interface SubmitEntryOptions {
   fromWaterfall?: boolean;
   sendStartedNotification?: boolean;
+  /** Set by callers that already hold the entry lock. */
+  lockHeld?: boolean;
 }
+
+type SubmitResult = { success: boolean; alreadyExisted?: boolean; error?: string };
 
 export class AutoDownloadSubmitter {
   private db: WatcherDatabase;
@@ -135,10 +141,19 @@ export class AutoDownloadSubmitter {
     }
   }
 
-  async submitEntry(
-    entry: WatchRequest,
-    options?: SubmitEntryOptions
-  ): Promise<{ success: boolean; alreadyExisted?: boolean; error?: string }> {
+  async submitEntry(entry: WatchRequest, options?: SubmitEntryOptions): Promise<SubmitResult> {
+    if (!entry.smart || options?.lockHeld) return this.submitRelease(entry, options);
+
+    return withEntryLock(entry.id, async () => {
+      const current = this.db.select().from(watchRequests).where(eq(watchRequests.id, entry.id)).get();
+      if (!current || current.status !== 'notified' || current.targetEpisode !== entry.targetEpisode) {
+        return { success: false, error: 'Entry changed since it was read' };
+      }
+      return this.submitRelease(current, options);
+    });
+  }
+
+  private async submitRelease(entry: WatchRequest, options?: SubmitEntryOptions): Promise<SubmitResult> {
     if (this.activeEntryIds.has(entry.id)) {
       this.logger?.info(`AutoDownloadSubmitter: Entry "${entry.title}" (${entry.id}) already submitting, skipping.`);
       return { success: false, error: 'Submission already in progress' };
@@ -147,6 +162,11 @@ export class AutoDownloadSubmitter {
     if (!entry.prowlarrReleaseMagnet) {
       this.logger?.warn(`AutoDownloadSubmitter: Entry "${entry.title}" (${entry.id}) has no prowlarr release magnet.`);
       return { success: false, error: 'No release magnet available' };
+    }
+
+    // Batch and approval callers can hold an entry that has since changed.
+    if (!isUnchanged(this.db, entry)) {
+      return { success: false, error: 'Entry changed before submission' };
     }
 
     this.activeEntryIds.add(entry.id);
@@ -214,6 +234,11 @@ export class AutoDownloadSubmitter {
           });
         }
 
+        // The old waterfall must stop, and the row must stay as the user left it.
+        if (!isUnchanged(this.db, entry)) {
+          return { success: false, error: 'Entry changed during submission' };
+        }
+
         const newTriggeredCount = (entry.triggeredCount || 0) + 1;
 
         if (options?.fromWaterfall) {
@@ -252,7 +277,7 @@ export class AutoDownloadSubmitter {
               discordMessageId: null,
               updatedAt: nowIso,
             })
-            .where(eq(watchRequests.id, entry.id))
+            .where(unchanged(entry))
             .run();
         }
 
@@ -300,7 +325,7 @@ export class AutoDownloadSubmitter {
           lastCheckResult: `Auto-download failed (${errorMessage}) — will retry on next poll`,
           updatedAt: nowIso,
         })
-        .where(eq(watchRequests.id, entry.id))
+        .where(unchanged(entry))
         .run();
 
       this.logger?.error(`AutoDownloadSubmitter: Entry "${entry.title}" reached 3 failures -> transitioned to 'error' status.`);
@@ -312,7 +337,7 @@ export class AutoDownloadSubmitter {
           lastCheckResult: `Auto-download retry ${newFailureCount}/3 (${errorMessage})`,
           updatedAt: nowIso,
         })
-        .where(eq(watchRequests.id, entry.id))
+        .where(unchanged(entry))
         .run();
     }
 

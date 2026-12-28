@@ -1,4 +1,7 @@
 import { FastifyPluginAsync } from 'fastify';
+import { eq } from 'drizzle-orm';
+import { watchRequests } from '../../db/schema';
+import { withEntryLock } from '../../utils/entryLock';
 import { executeEpisodicWaterfall } from '../../services/episodicWaterfall';
 
 export const waitlistActionRoutes: FastifyPluginAsync = async (app) => {
@@ -39,13 +42,26 @@ export const waitlistActionRoutes: FastifyPluginAsync = async (app) => {
   // then immediately run the episodic waterfall to chain subsequent episodes.
   app.post('/:id/advance', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const entry = await app.episodic.advanceOrCompleteEntry(id);
+    const episodeNumber = (request.body as { episodeNumber?: unknown } | undefined)?.episodeNumber;
+    const readEntry = () => app.db.select().from(watchRequests).where(eq(watchRequests.id, id)).get();
+    const { entry, advanced } = await withEntryLock(id, async () => {
+      const current = readEntry();
+      // A waterfall may have moved past the downloaded episode while this waited.
+      if (current && typeof episodeNumber === 'number' && (current.targetEpisode ?? 0) > episodeNumber) {
+        return { entry: current, advanced: false };
+      }
+      const next = await app.episodic.advanceOrCompleteEntry(id);
+      // Null also means the entry changed during the advance.
+      return next ? { entry: next, advanced: true } : { entry: readEntry(), advanced: false };
+    });
     if (!entry) {
       return reply.status(404).send({
         error: 'Not Found',
         message: 'Waitlist entry not found',
       });
     }
+
+    if (!advanced) return reply.send({ ok: true, entry });
 
     // Fire waterfall asynchronously — responds immediately, chains in background.
     setImmediate(() => {

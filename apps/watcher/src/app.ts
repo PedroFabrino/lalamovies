@@ -8,6 +8,8 @@ import { WatcherPoller } from './jobs/watcherPoller';
 import { AutoDownloadSubmitter } from './jobs/autoDownloadSubmitter';
 import { EpisodicTrackingService } from './services/episodicTracking';
 import { WaitlistCheckService } from './services/waitlistCheck';
+import { SmartGate } from './services/smartGate';
+import { SmartUnlockJob } from './jobs/smartUnlockJob';
 import { runWatcherLegacyAnilistMigration } from './services/legacyAnilistMigration';
 
 export interface WatcherAppOptions {
@@ -49,6 +51,7 @@ declare module 'fastify' {
     submitter: AutoDownloadSubmitter;
     episodic: EpisodicTrackingService;
     checker: WaitlistCheckService;
+    smartJob: SmartUnlockJob;
     movieGraceHours: number;
     episodeGraceHours: number;
     newReleaseThresholdDays: number;
@@ -108,11 +111,19 @@ export function buildWatcherApp(options: WatcherAppOptions = {}): FastifyInstanc
   const episodeGraceHours = options.episodeGraceHours ?? (process.env.EPISODE_GRACE_HOURS !== undefined ? Number(process.env.EPISODE_GRACE_HOURS) : 0);
   const newReleaseThresholdDays = options.newReleaseThresholdDays ?? (process.env.NEW_RELEASE_THRESHOLD_DAYS !== undefined ? Number(process.env.NEW_RELEASE_THRESHOLD_DAYS) : 30);
 
+  const smartGate = new SmartGate({
+    db,
+    mainApiUrl: options.mainApiUrl,
+    serviceApiKey,
+    logger: { info: (msg) => app.log.info(msg), warn: (msg) => app.log.warn(msg) },
+  });
+
   const poller =
     options.watcherPoller ??
     new WatcherPoller({
       db,
       prowlarrService: prowlarr,
+      smartGate,
       pollIntervalHours: options.pollIntervalHours,
       webhookUrl,
       magicLinkSecret,
@@ -180,6 +191,22 @@ export function buildWatcherApp(options: WatcherAppOptions = {}): FastifyInstanc
     submitter.start();
   }
 
+  const smartJob = new SmartUnlockJob({
+    db,
+    gate: smartGate,
+    poller,
+    episodic,
+    logger: {
+      info: (msg) => app.log.info(msg),
+      warn: (msg) => app.log.warn(msg),
+      error: (msg, err) => app.log.error(err, msg),
+    },
+  });
+
+  if (options.startPoller) {
+    smartJob.start();
+  }
+
   const checker =
     options.waitlistCheckService ??
     new WaitlistCheckService(() => ({
@@ -201,6 +228,7 @@ export function buildWatcherApp(options: WatcherAppOptions = {}): FastifyInstanc
   app.decorate('submitter', submitter);
   app.decorate('episodic', episodic);
   app.decorate('checker', checker);
+  app.decorate('smartJob', smartJob);
   app.decorate('movieGraceHours', movieGraceHours);
   app.decorate('episodeGraceHours', episodeGraceHours);
   app.decorate('newReleaseThresholdDays', newReleaseThresholdDays);
@@ -221,6 +249,7 @@ export function buildWatcherApp(options: WatcherAppOptions = {}): FastifyInstanc
 
   app.addHook('onClose', async () => {
     poller.stop();
+    smartJob.stop();
     submitter.stop();
     releaseGating.stopCrons();
     sqlite.close();

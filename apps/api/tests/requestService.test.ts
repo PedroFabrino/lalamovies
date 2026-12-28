@@ -159,6 +159,7 @@ describe('RequestService', () => {
           'http://watcher.local/waitlist/waitlist-entry-42/advance',
           expect.objectContaining({
             method: 'POST',
+            body: JSON.stringify({ episodeNumber: 2 }),
             headers: expect.objectContaining({
               'x-service-key': 'test-service-key',
             }),
