@@ -96,7 +96,7 @@ describe('EpisodicHandler & SnatchHandler', () => {
       const buttons = options.replyMarkup.inline_keyboard;
       expect(buttons[0][0].text).toContain('Temporada 1 Completa');
       expect(buttons[1][0].text).toContain('S01E03');
-      expect(buttons[2][0].text).toContain('Acompanhar Novos Episódios: SIM');
+      expect(buttons[3][0].text).toContain('Acompanhar Novos Episódios: SIM');
     });
 
     it('toggles watch next episodes and updates message in place', async () => {
@@ -120,7 +120,7 @@ describe('EpisodicHandler & SnatchHandler', () => {
       expect(chatId).toBe('chat-1');
       expect(msgId).toBe(10);
       expect(text).toContain('*Desativado*');
-      expect(options.replyMarkup.inline_keyboard[2][0].text).toContain('NÃO');
+      expect(options.replyMarkup.inline_keyboard[3][0].text).toContain('NÃO');
 
       // Check stored session
       expect(callbackStore.get(token)).toMatchObject({ watchNext: false });

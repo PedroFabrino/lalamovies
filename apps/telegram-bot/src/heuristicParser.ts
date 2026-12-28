@@ -40,6 +40,22 @@ export function extractLanguagePreference(input: string): {
   return { cleanedTitle: working || input.trim(), preferredLanguage };
 }
 
+/** "modo smart" or "modo inteligente", which names the mode without doubt. */
+export const EXPLICIT_SMART_MODE = /[\s,]*\b(?:no\s+|em\s+)?modo\s+(?:smart|inteligente)\b/i;
+
+/**
+ * Detects a request for the Smart download mode and removes it from the title.
+ * A bare "smart" counts only at the end, and never in the title "Get Smart".
+ */
+export function extractSmartMode(input: string): { cleanedTitle: string; isSmart: boolean } {
+  const cleanedTitle = input
+    .replace(EXPLICIT_SMART_MODE, '')
+    .replace(/(?<!\bget)[\s,]+(?:smart|inteligente)[\s.!]*$/i, '')
+    .trim();
+  const isSmart = cleanedTitle !== input.trim() && cleanedTitle !== '';
+  return { cleanedTitle: isSmart ? cleanedTitle : input, isSmart };
+}
+
 export const ORDINAL_MAP: Record<string, number> = {
   primeira: 1, '1ª': 1, '1a': 1, primeiro: 1, first: 1,
   segunda: 2, '2ª': 2, '2a': 2, segundo: 2, second: 2,
@@ -58,7 +74,10 @@ export function extractEpisodicInfo(
   defaultMediaType?: MediaType,
   rawText?: string
 ): ParsedIntent {
-  const langExtract = extractLanguagePreference(titleInput);
+  // Smart is for series only, so a movie title is never cut.
+  const smartExtract =
+    defaultMediaType === 'movie' ? { cleanedTitle: titleInput, isSmart: false } : extractSmartMode(titleInput);
+  const langExtract = extractLanguagePreference(smartExtract.cleanedTitle);
   let title = langExtract.cleanedTitle;
   let seasonNumber: number | undefined;
   let episodeNumber: number | undefined;
@@ -135,6 +154,7 @@ export function extractEpisodicInfo(
     seasonNumber,
     episodeNumber,
     isSeasonPack,
+    ...(smartExtract.isSmart ? { isSmart: true } : {}),
     preferredLanguage: langExtract.preferredLanguage,
     raw: rawText || titleInput,
   };

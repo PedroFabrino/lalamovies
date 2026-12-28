@@ -1,5 +1,5 @@
 import { ParsedIntent, MediaType, PreferredLanguage } from './types';
-import { extractEpisodicInfo, extractLanguagePreference, heuristicFallback } from './heuristicParser';
+import { EXPLICIT_SMART_MODE, extractEpisodicInfo, extractLanguagePreference, extractSmartMode, heuristicFallback } from './heuristicParser';
 
 export interface IntentParserOptions {
   globalGeminiApiKey?: string;
@@ -121,9 +121,11 @@ Return ONLY valid JSON matching this schema:
   "seasonNumber": number | null,
   "episodeNumber": number | null,
   "isSeasonPack": boolean,
+  "isSmart": boolean,
   "preferredLanguage": "pt-br" | "original" | null
 }
 Set preferredLanguage to "pt-br" if user asks for ptbr/pt-br/dublado/dual/português/nacional, "original" if user asks for legendado/áudio original/em inglês, or null otherwise.
+Set isSmart to true only if the user asks for the "smart" or "inteligente" download mode, and remove those words from the title. A show whose real name contains them, such as "Get Smart", is not a request for the mode.
 Clean the title of words like "baixe", "quero", "download", "por favor", and language modifiers ("em ptbr", "dublado", "dual", "legendado"). If the user is greeting or asking for instructions, action is "help".`;
 
     const candidateModels = Array.from(
@@ -186,7 +188,18 @@ Clean the title of words like "baixe", "quero", "download", "por favor", and lan
     prompt: string,
     llmProvider: 'gemini' | 'omniroute'
   ): ParsedIntent {
-    const rawTitle = typeof parsed.title === 'string' ? parsed.title : undefined;
+    const llmTitle = typeof parsed.title === 'string' ? parsed.title : undefined;
+    const isMovie = parsed.mediaType === 'movie';
+    // When the model rules Smart out, the words belong to the title.
+    const keepTitle = isMovie || parsed.isSmart === false;
+    const smartTitle = !keepTitle && llmTitle !== undefined ? extractSmartMode(llmTitle) : undefined;
+    const explicitMode = !isMovie && EXPLICIT_SMART_MODE.test(prompt);
+    const rawTitle =
+      smartTitle?.cleanedTitle ??
+      (explicitMode ? llmTitle?.replace(EXPLICIT_SMART_MODE, '').trim() : llmTitle);
+    const isSmart = keepTitle
+      ? explicitMode
+      : parsed.isSmart === true || smartTitle?.isSmart || extractSmartMode(prompt).isSmart;
     const promptLang = extractLanguagePreference(prompt).preferredLanguage;
     const titleLang = rawTitle ? extractLanguagePreference(rawTitle) : undefined;
     const explicitLang: PreferredLanguage | undefined =
@@ -201,6 +214,7 @@ Clean the title of words like "baixe", "quero", "download", "por favor", and lan
       seasonNumber: typeof parsed.seasonNumber === 'number' ? parsed.seasonNumber : undefined,
       episodeNumber: typeof parsed.episodeNumber === 'number' ? parsed.episodeNumber : undefined,
       isSeasonPack: Boolean(parsed.isSeasonPack),
+      ...(isSmart ? { isSmart: true } : {}),
       preferredLanguage: explicitLang ?? null,
       raw: prompt,
       llmProvider,
@@ -217,9 +231,11 @@ Return ONLY valid JSON matching this schema:
   "seasonNumber": number | null,
   "episodeNumber": number | null,
   "isSeasonPack": boolean,
+  "isSmart": boolean,
   "preferredLanguage": "pt-br" | "original" | null
 }
 Set preferredLanguage to "pt-br" if user asks for ptbr/pt-br/dublado/dual/português/nacional, "original" if user asks for legendado/áudio original/em inglês, or null otherwise.
+Set isSmart to true only if the user asks for the "smart" or "inteligente" download mode, and remove those words from the title. A show whose real name contains them, such as "Get Smart", is not a request for the mode.
 Clean the title of words like "baixe", "quero", "download", "por favor", and language modifiers ("em ptbr", "dublado", "dual", "legendado"). If the user is greeting or asking for instructions, action is "help".`;
 
     const candidateUrls = Array.from(

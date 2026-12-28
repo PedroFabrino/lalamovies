@@ -321,8 +321,9 @@ export class MdmApiClient {
       targetEpisode?: number | null;
       waitlistNextSeason?: boolean;
       posterUrl?: string | null;
+      smart?: boolean;
     }
-  ): Promise<{ ok: boolean; message?: string }> {
+  ): Promise<{ ok: boolean; message?: string; smart?: boolean }> {
     try {
       const metaId = String(payload.metadataId || payload.tmdbId || '');
       const metaSource = payload.metadataSource || 'tmdb';
@@ -339,6 +340,7 @@ export class MdmApiClient {
         targetEpisode: targetEp ?? undefined,
         isNextSeason: Boolean(payload.waitlistNextSeason),
         posterUrl: payload.posterUrl ?? undefined,
+        smart: payload.smart,
       };
 
       const res = await fetch(`${this.baseUrl}/waitlist`, {
@@ -346,11 +348,11 @@ export class MdmApiClient {
         headers: this.getHeaders(userId),
         body: JSON.stringify(body),
       });
-      const data = (await res.json()) as { message?: string; error?: string };
+      const data = (await res.json()) as { message?: string; error?: string; smart?: boolean };
       if (!res.ok) {
         return { ok: false, message: data.message || data.error || 'Falha ao adicionar na waitlist' };
       }
-      return { ok: true, message: data.message };
+      return { ok: true, message: data.message, ...(payload.smart ? { smart: data.smart } : {}) };
     } catch (err) {
       return { ok: false, message: 'Erro de comunicação com waitlist' };
     }

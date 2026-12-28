@@ -62,6 +62,7 @@ export interface ParsedIntent {
   seasonNumber?: number;
   episodeNumber?: number;
   isSeasonPack?: boolean;
+  isSmart?: boolean;
   preferredLanguage?: PreferredLanguage | null;
   arg?: string;
   raw?: string;
