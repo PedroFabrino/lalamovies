@@ -79,7 +79,8 @@ describe('RequestView - Waitlist Manual Pick Fast-Track to Step 3 (#190)', () =>
       expect.objectContaining({
         title: 'Trapped in a Dating Sim',
         mediaType: 'anime',
-      })
+      }),
+      expect.anything()
     );
   });
 
