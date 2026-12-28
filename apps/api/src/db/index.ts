@@ -75,6 +75,7 @@ export function seedDefaultConfig(db: AppDatabase) {
     transcription_timezone: process.env.TZ || 'America/Sao_Paulo',
     anime_include_adult: 'false',
     cleanup_skip_unwatched: 'true',
+    cleanup_watched_retention_days: '14',
   };
 
   for (const [key, value] of Object.entries(defaults)) {

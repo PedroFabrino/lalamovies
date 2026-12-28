@@ -10,7 +10,8 @@ import { IFileSystemService, FileSystemService } from './fileSystem';
 import { IRequestStateMachine, RequestStatus } from './requestStateMachine';
 import { IEpisodesRepository, EpisodesRepository } from './episodesRepository';
 import { IEpisodicPruningService, EpisodicPruningService, PruneEpisodeResult } from './episodicPruningService';
-import { parsePlayHistoryEntry, PlayHistoryEntry } from '../utils/playbackConsumption';
+import { PlayHistoryRefresher, matchesLibraryPath } from './playHistoryRefresher';
+import { readWatchedRetentionDays, isWatchedRetentionElapsed } from '../utils/watchedRetention';
 
 export interface SpaceCheckResult {
   sufficient: boolean;
@@ -31,11 +32,7 @@ export interface ICleanupService {
   backfillExistingSeasonPacks?(): Promise<number>;
 }
 
-export function matchesLibraryPath(itemPath: string, parentPath: string): boolean {
-  const normReq = parentPath.replace(/\\/g, '/').toLowerCase();
-  const normItem = itemPath.replace(/\\/g, '/').toLowerCase();
-  return normItem === normReq || normItem.startsWith(normReq.endsWith('/') ? normReq : normReq + '/');
-}
+export { matchesLibraryPath };
 
 export interface CleanupServiceOptions {
   db: AppDatabase;
@@ -55,6 +52,9 @@ export interface CleanupServiceOptions {
 
 export class CleanupService implements ICleanupService {
   private fullyConsumedRequestIds = new Set<string>();
+  private fullyConsumedEpisodeIds = new Set<string>();
+  private playHistoryReliable = false;
+  private playHistoryRefresher: PlayHistoryRefresher;
   private db: AppDatabase;
   private requestsRepo: IRequestsRepository;
   private episodesRepo: IEpisodesRepository;
@@ -138,6 +138,7 @@ export class CleanupService implements ICleanupService {
         this.jellyfin ?? (new JellyfinService() as unknown as IJellyfinService)
       );
     }
+    this.playHistoryRefresher = new PlayHistoryRefresher(this.db, this.requestsRepo, this.episodesRepo, this.jellyfin);
   }
 
   async pruneEpisode(episodeId: string): Promise<PruneEpisodeResult> {
@@ -256,263 +257,40 @@ export class CleanupService implements ICleanupService {
   }
 
   async refreshPlayHistory(): Promise<void> {
-    if (!this.jellyfin?.getPlayHistory) return;
+    const consumed = await this.playHistoryRefresher.refresh();
+    this.fullyConsumedRequestIds = consumed.requestIds;
+    this.fullyConsumedEpisodeIds = consumed.episodeIds;
+    this.playHistoryReliable = consumed.reliable;
+  }
 
-    try {
-      const seedingRequests = this.requestsRepo.findByStatus(RequestStatus.SEEDING);
+  private readSkipUnwatched(): boolean {
+    const row = this.db.select().from(systemConfig).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).get();
+    return row ? row.value === 'true' : true;
+  }
 
-      if (seedingRequests.length === 0) {
-        this.fullyConsumedRequestIds.clear();
-        return;
-      }
+  /** Deleting a season directory would also delete files owned by other requests stored inside it. */
+  private containsProtectedRequest(item: DownloadRequest, retentionDays: number): boolean {
+    const itemPath = item.jellyfinPath;
+    if (!itemPath) return false;
+    return this.requestsRepo.findByCriteria({}).some(
+      (other) =>
+        other.id !== item.id &&
+        other.status !== RequestStatus.DELETED &&
+        other.jellyfinPath !== null &&
+        matchesLibraryPath(other.jellyfinPath, itemPath) &&
+        (other.keepFlag ||
+          !this.fullyConsumedRequestIds.has(other.id) ||
+          !isWatchedRetentionElapsed(other, retentionDays) ||
+          this.episodesRepo.findByRequestId(other.id).some((ep) => ep.keepFlag && ep.status !== 'pruned'))
+    );
+  }
 
-      // 1. Fetch server-wide play history and merge all known users' play histories
-      const thresholdRow = this.db
-        .select()
-        .from(systemConfig)
-        .where(eq(systemConfig.key, 'media_consumption_threshold'))
-        .get();
-      const parsedPct = thresholdRow ? parseInt(thresholdRow.value, 10) : 90;
-      const consumptionThreshold =
-        (isNaN(parsedPct) || parsedPct < 1 || parsedPct > 100 ? 90 : parsedPct) / 100;
-
-      let globalHistory: Record<string, string | PlayHistoryEntry> = {};
-      try {
-        globalHistory = { ...((await this.jellyfin.getPlayHistory(undefined, consumptionThreshold)) || {}) };
-      } catch {
-        // Continue if server-wide history call fails
-      }
-
-      // 2. Fetch per-user play history for all registered Jellyfin users
-      const allCoReqs = this.db.select().from(requestCoRequesters).all();
-      const coReqMap = new Map<string, string[]>();
-      for (const cr of allCoReqs) {
-        if (!coReqMap.has(cr.requestId)) {
-          coReqMap.set(cr.requestId, []);
-        }
-        coReqMap.get(cr.requestId)!.push(cr.userId);
-      }
-
-      const allUsers = this.db.select().from(users).all();
-      const userMap = new Map(allUsers.map((u) => [u.id, u]));
-
-      type UserHistoryResult = { accountExists: boolean; history: Record<string, string | PlayHistoryEntry> };
-      const requesterHistoryCache = new Map<string, UserHistoryResult>();
-
-      for (const u of allUsers) {
-        if (!u.jellyfinUserId) continue;
-        const jfUid = u.jellyfinUserId;
-        if (!requesterHistoryCache.has(jfUid)) {
-          try {
-            const userHistory = await this.jellyfin.getPlayHistory(jfUid, consumptionThreshold);
-            requesterHistoryCache.set(jfUid, {
-              accountExists: true,
-              history: userHistory || {},
-            });
-            // Merge into globalHistory to maintain canonical lastPlayedAt across all viewers
-            for (const [itemPath, rawEntry] of Object.entries(userHistory || {})) {
-              const entry = parsePlayHistoryEntry(rawEntry);
-              if (!entry) continue;
-              const playedDate = entry.lastPlayedDate;
-              const existing = parsePlayHistoryEntry(globalHistory[itemPath]);
-              if (!existing || new Date(playedDate) > new Date(existing.lastPlayedDate)) {
-                globalHistory[itemPath] = rawEntry;
-              }
-            }
-          } catch (err: unknown) {
-            const errorObj = err as { statusCode?: number; status?: number; message?: string } | null;
-            const statusCode = errorObj?.statusCode || errorObj?.status;
-            const msg = String(errorObj?.message || err).toLowerCase();
-            const isNotFound = statusCode === 404 || msg.includes('404') || msg.includes('not found');
-            requesterHistoryCache.set(jfUid, {
-              accountExists: !isNotFound,
-              history: {},
-            });
-          }
-        }
-      }
-
-      for (const req of seedingRequests) {
-        if (!req.jellyfinPath) continue;
-
-        const episodes = this.episodesRepo ? this.episodesRepo.findByRequestId(req.id) : [];
-        if (episodes.length > 0) {
-          let latestPlayedOnAnyEp: string | null = null;
-          for (const ep of episodes) {
-            let epLatest = ep.lastPlayedAt || null;
-            for (const [itemPath, rawEntry] of Object.entries(globalHistory)) {
-              if (matchesLibraryPath(itemPath, ep.jellyfinPath)) {
-                const entry = parsePlayHistoryEntry(rawEntry);
-                const playedDate = entry?.lastPlayedDate;
-                const validDate = playedDate && !isNaN(new Date(playedDate).getTime())
-                  ? playedDate
-                  : '1970-01-01T00:00:00.000Z';
-                if (!epLatest || new Date(validDate) > new Date(epLatest)) {
-                  epLatest = validDate;
-                }
-              }
-            }
-            if (epLatest && epLatest !== ep.lastPlayedAt) {
-              this.episodesRepo.update(ep.id, { lastPlayedAt: epLatest });
-              ep.lastPlayedAt = epLatest;
-            }
-            if (epLatest && (!latestPlayedOnAnyEp || new Date(epLatest) > new Date(latestPlayedOnAnyEp))) {
-              latestPlayedOnAnyEp = epLatest;
-            }
-          }
-          if (latestPlayedOnAnyEp && latestPlayedOnAnyEp !== req.lastPlayedAt) {
-            this.requestsRepo.update(req.id, { lastPlayedAt: latestPlayedOnAnyEp });
-            req.lastPlayedAt = latestPlayedOnAnyEp;
-          }
-          continue;
-        }
-
-        let latestPlayed = req.lastPlayedAt || null;
-
-        for (const [itemPath, rawEntry] of Object.entries(globalHistory)) {
-          if (matchesLibraryPath(itemPath, req.jellyfinPath)) {
-            const entry = parsePlayHistoryEntry(rawEntry);
-            const playedDate = entry?.lastPlayedDate;
-            const validDate = playedDate && !isNaN(new Date(playedDate).getTime())
-              ? playedDate
-              : '1970-01-01T00:00:00.000Z';
-            if (!latestPlayed || new Date(validDate) > new Date(latestPlayed)) {
-              latestPlayed = validDate;
-            }
-          }
-        }
-
-        if (latestPlayed && latestPlayed !== req.lastPlayedAt) {
-          this.requestsRepo.update(req.id, { lastPlayedAt: latestPlayed });
-          req.lastPlayedAt = latestPlayed;
-        }
-      }
-
-      const newFullyConsumed = new Set<string>();
-
-      for (const req of seedingRequests) {
-        if (!req.jellyfinPath) continue;
-
-        const reqUserIds = new Set<string>();
-        if (req.userId) reqUserIds.add(req.userId);
-        const coReqs = coReqMap.get(req.id) || [];
-        for (const c of coReqs) reqUserIds.add(c);
-
-        const episodes = this.episodesRepo ? this.episodesRepo.findByRequestId(req.id) : [];
-
-        if (episodes.length > 0) {
-          let allEpisodesConsumed = true;
-          let latestEpPlayAcrossRequesters: string | null = null;
-
-          for (const ep of episodes) {
-            if (ep.status === 'pruned') continue;
-
-            let allRequestersWatchedEp = reqUserIds.size > 0;
-            let latestReqEpPlay: string | null = null;
-
-            for (const rUid of reqUserIds) {
-              const u = userMap.get(rUid);
-              const cacheKey = u?.jellyfinUserId || rUid;
-              const userRes = requesterHistoryCache.get(cacheKey);
-
-              if (!userRes || !userRes.accountExists) {
-                continue;
-              }
-
-              let requesterWatchedEp = false;
-              for (const [itemPath, rawEntry] of Object.entries(userRes.history)) {
-                if (matchesLibraryPath(itemPath, ep.jellyfinPath)) {
-                  const entry = parsePlayHistoryEntry(rawEntry);
-                  if (entry?.isFullyConsumed) {
-                    requesterWatchedEp = true;
-                  }
-                  const playedDate = entry?.lastPlayedDate;
-                  const validDate = playedDate && !isNaN(new Date(playedDate).getTime())
-                    ? playedDate
-                    : '1970-01-01T00:00:00.000Z';
-                  if (!latestReqEpPlay || new Date(validDate) > new Date(latestReqEpPlay)) {
-                    latestReqEpPlay = validDate;
-                  }
-                }
-              }
-
-              if (!requesterWatchedEp) {
-                allRequestersWatchedEp = false;
-              }
-            }
-
-            if (!allRequestersWatchedEp) {
-              allEpisodesConsumed = false;
-            } else if (latestReqEpPlay && (!ep.lastPlayedAt || new Date(latestReqEpPlay) > new Date(ep.lastPlayedAt))) {
-              this.episodesRepo.update(ep.id, { lastPlayedAt: latestReqEpPlay });
-              ep.lastPlayedAt = latestReqEpPlay;
-            }
-
-            if (latestReqEpPlay && (!latestEpPlayAcrossRequesters || new Date(latestReqEpPlay) > new Date(latestEpPlayAcrossRequesters))) {
-              latestEpPlayAcrossRequesters = latestReqEpPlay;
-            }
-          }
-
-          if (allEpisodesConsumed) {
-            newFullyConsumed.add(req.id);
-          }
-
-          if (latestEpPlayAcrossRequesters && (!req.lastPlayedAt || new Date(latestEpPlayAcrossRequesters) > new Date(req.lastPlayedAt))) {
-            this.requestsRepo.update(req.id, { lastPlayedAt: latestEpPlayAcrossRequesters });
-            req.lastPlayedAt = latestEpPlayAcrossRequesters;
-          }
-
-          continue;
-        }
-
-        let allRequestersWatched = reqUserIds.size > 0;
-        let latestRequesterPlay: string | null = null;
-
-        for (const rUid of reqUserIds) {
-          const u = userMap.get(rUid);
-          const cacheKey = u?.jellyfinUserId || rUid;
-          const userRes = requesterHistoryCache.get(cacheKey);
-
-          if (!userRes || !userRes.accountExists) {
-            continue;
-          }
-
-          let requesterWatched = false;
-          for (const [itemPath, rawEntry] of Object.entries(userRes.history)) {
-            if (matchesLibraryPath(itemPath, req.jellyfinPath)) {
-              const entry = parsePlayHistoryEntry(rawEntry);
-              if (entry?.isFullyConsumed) {
-                requesterWatched = true;
-              }
-              const playedDate = entry?.lastPlayedDate;
-              const validDate = playedDate && !isNaN(new Date(playedDate).getTime())
-                ? playedDate
-                : '1970-01-01T00:00:00.000Z';
-              if (!latestRequesterPlay || new Date(validDate) > new Date(latestRequesterPlay)) {
-                latestRequesterPlay = validDate;
-              }
-            }
-          }
-
-          if (!requesterWatched) {
-            allRequestersWatched = false;
-          }
-        }
-
-        if (allRequestersWatched) {
-          newFullyConsumed.add(req.id);
-        }
-
-        if (latestRequesterPlay && (!req.lastPlayedAt || new Date(latestRequesterPlay) > new Date(req.lastPlayedAt))) {
-          this.requestsRepo.update(req.id, { lastPlayedAt: latestRequesterPlay });
-          req.lastPlayedAt = latestRequesterPlay;
-        }
-      }
-
-      this.fullyConsumedRequestIds = newFullyConsumed;
-    } catch {
-      // Silently continue if Jellyfin call fails
-    }
+  private isEligibleForCleanup(item: DownloadRequest, retentionDays: number, skipUnwatched: boolean): boolean {
+    if (this.episodesRepo.findByRequestId(item.id).some((ep) => ep.keepFlag && ep.status !== 'pruned')) return false;
+    if (this.containsProtectedRequest(item, retentionDays)) return false;
+    if (this.fullyConsumedRequestIds.has(item.id)) return isWatchedRetentionElapsed(item, retentionDays);
+    if (skipUnwatched || !this.playHistoryReliable) return false;
+    return !item.lastPlayedAt || isWatchedRetentionElapsed({ lastPlayedAt: item.lastPlayedAt }, retentionDays);
   }
 
   async getCandidates(): Promise<(DownloadRequest & { isFullyConsumed?: boolean })[]> {
@@ -605,10 +383,16 @@ export class CleanupService implements ICleanupService {
     // 1. Refresh play history from Jellyfin and evaluate Fully Consumed tier
     await this.refreshPlayHistory();
 
+    const retentionDays = readWatchedRetentionDays(this.db);
+
     // Spec #172 Tier 1: Prune individual consumed episodes under storage pressure
     let remainingDeficit = deficitBytes;
     if (this.episodicPruningService && remainingDeficit > 0) {
-      const freedByEpisodes = await this.episodicPruningService.pruneConsumedEpisodesUnderPressure(remainingDeficit);
+      const freedByEpisodes = await this.episodicPruningService.pruneConsumedEpisodesUnderPressure(
+        remainingDeficit,
+        this.fullyConsumedEpisodeIds,
+        retentionDays
+      );
       remainingDeficit = Math.max(0, remainingDeficit - freedByEpisodes);
     }
 
@@ -625,11 +409,10 @@ export class CleanupService implements ICleanupService {
     });
 
     const sortedCandidates = this.sortCandidates(candidates);
-    const skipUnwatchedRow = this.db.select().from(systemConfig).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).get();
-    const skipUnwatched = skipUnwatchedRow ? skipUnwatchedRow.value === 'true' : true;
-    const eligibleCandidates = skipUnwatched
-      ? sortedCandidates.filter((c) => this.fullyConsumedRequestIds.has(c.id))
-      : sortedCandidates;
+    const skipUnwatched = this.readSkipUnwatched();
+    const eligibleCandidates = sortedCandidates.filter((c) =>
+      this.isEligibleForCleanup(c, retentionDays, skipUnwatched)
+    );
 
     const scheduledDeleteAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const scheduled: DownloadRequest[] = [];
@@ -666,17 +449,28 @@ export class CleanupService implements ICleanupService {
   async executePendingCleanups(): Promise<DownloadRequest[]> {
     // 5-minute tolerance window to handle cron execution timing jitter
     const nowIso = new Date(Date.now() + 5 * 60 * 1000).toISOString();
-    const pending = this.requestsRepo.findByCriteria({
-      status: RequestStatus.SEEDING,
-      scheduledDeleteAtBefore: nowIso,
-    });
+    const findPending = () =>
+      this.requestsRepo.findByCriteria({
+        status: RequestStatus.SEEDING,
+        scheduledDeleteAtBefore: nowIso,
+      });
+    if (findPending().length === 0) return [];
 
-    const sortedPending = this.sortCandidates(pending);
+    // Recheck against current play history; re-query so lastPlayedAt is fresh
+    await this.refreshPlayHistory();
+    const retentionDays = readWatchedRetentionDays(this.db);
+    const skipUnwatched = this.readSkipUnwatched();
+    const sortedPending = this.sortCandidates(findPending());
     const deleted: DownloadRequest[] = [];
 
     for (const item of sortedPending) {
       // If user enabled keepFlag during the 24h grace period, cancel cleanup
       if (item.keepFlag) {
+        this.requestsRepo.update(item.id, { scheduledDeleteAt: null });
+        continue;
+      }
+
+      if (!this.isEligibleForCleanup(item, retentionDays, skipUnwatched)) {
         this.requestsRepo.update(item.id, { scheduledDeleteAt: null });
         continue;
       }

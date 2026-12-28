@@ -94,8 +94,34 @@ describe('DeletedRequestsList.vue', () => {
     expect(redownloadBtn.attributes('disabled')).toBeUndefined();
 
     await redownloadBtn.trigger('click');
-    expect(wrapper.emitted('redownload')).toBeTruthy();
+    expect(wrapper.emitted('batch-redownload')![0]).toEqual([['req_1']]);
+    expect(wrapper.emitted('redownload')).toBeFalsy();
+
+    await rows[0].find('[data-testid="choose-source-button"]').trigger('click');
     expect(wrapper.emitted('redownload')![0]).toEqual([sampleItems[0]]);
+  });
+
+  it('redownloads every eligible deleted episode of a season once, in episode order', async () => {
+    const episode = (id: string, episodeNumber: number, extra: Partial<DownloadRequest> = {}) =>
+      ({ ...sampleItems[0], id, title: 'Show', mediaType: 'anime', seasonNumber: 1, episodeNumber, ...extra }) as DownloadRequest;
+    const wrapper = mount(DeletedRequestsList, {
+      props: {
+        items: [
+          episode('e3', 3),
+          episode('e2', 2),
+          episode('e2_old', 2),
+          episode('e1', 1, { isActiveOrPresent: true }),
+          episode('s2e1', 1, { seasonNumber: 2 }),
+          episode('other', 4, { metadataId: '999' }),
+        ],
+        loading: false,
+      },
+    });
+
+    const rows = wrapper.findAll('tbody tr');
+    await rows[0].find('[data-testid="redownload-season-button"]').trigger('click');
+    expect(wrapper.emitted('batch-redownload')![0]).toEqual([['e2', 'e3']]);
+    expect(rows[4].find('[data-testid="redownload-season-button"]').exists()).toBe(false);
   });
 
   it('supports multi-select batch redownload for eligible items and disables checkboxes for active items', async () => {

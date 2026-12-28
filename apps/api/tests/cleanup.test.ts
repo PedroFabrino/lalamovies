@@ -429,6 +429,7 @@ describe('CleanupService, Notifiers & Cron (Ticket 09)', () => {
 
   describe('executePendingCleanups', () => {
     it('executes cleanups when 24h has elapsed, deletes files, removes torrent, refreshes Jellyfin', async () => {
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       const cleanup = new CleanupService(
         dbInstance.db,
         mockQb,
@@ -834,6 +835,7 @@ describe('CleanupService, Notifiers & Cron (Ticket 09)', () => {
     });
 
     it('executePendingCleanups removes co-requester rows when deleting expired pending items', async () => {
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       const cleanup = new CleanupService(
         dbInstance.db,
         mockQb,
@@ -1600,6 +1602,7 @@ describe('CleanupService, Notifiers & Cron (Ticket 09)', () => {
     });
 
     it('executePendingCleanups deletes expired items in priority order (Tier 1 before Tier 2)', async () => {
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       const consumedPath = path.join(tempDir, 'Delete Tier 1');
       const unwatchedPath = path.join(tempDir, 'Delete Tier 2');
       fs.mkdirSync(consumedPath, { recursive: true });

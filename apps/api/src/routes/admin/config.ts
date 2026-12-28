@@ -45,6 +45,14 @@ export const adminConfigRoutes: FastifyPluginAsync = async (app) => {
             message: `${key} must be a positive integer between 1 and 100`,
           });
         }
+      } else if (key === 'cleanup_watched_retention_days') {
+        const num = val === '' || val === null ? NaN : Number(val);
+        if (!Number.isInteger(num) || num < 0 || num > 3650) {
+          return reply.status(400).send({
+            error: 'Bad Request',
+            message: `${key} must be an integer between 0 and 3650`,
+          });
+        }
       } else if (key === 'transcription_window_start' || key === 'transcription_window_end') {
         const str = String(val);
         if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(str)) {

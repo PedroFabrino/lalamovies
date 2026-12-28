@@ -17,6 +17,7 @@ export function useAdminConfig(onConfigSaved?: () => Promise<void>) {
     tmdb_api_key: '',
     anime_include_adult: false,
     cleanup_skip_unwatched: true,
+    cleanup_watched_retention_days: 14,
   });
 
   const isSavingTranscription = ref(false);
@@ -88,6 +89,7 @@ export function useAdminConfig(onConfigSaved?: () => Promise<void>) {
       if (c.tmdb_api_key) configForm.tmdb_api_key = c.tmdb_api_key;
       if (c.anime_include_adult !== undefined) configForm.anime_include_adult = c.anime_include_adult === 'true';
       if (c.cleanup_skip_unwatched !== undefined) configForm.cleanup_skip_unwatched = c.cleanup_skip_unwatched === 'true';
+      if (c.cleanup_watched_retention_days !== undefined) configForm.cleanup_watched_retention_days = parseInt(c.cleanup_watched_retention_days, 10);
       if (c.transcription_window_start) transcriptionForm.transcription_window_start = c.transcription_window_start;
       if (c.transcription_window_end) transcriptionForm.transcription_window_end = c.transcription_window_end;
       if (c.transcription_timezone) transcriptionForm.transcription_timezone = c.transcription_timezone;

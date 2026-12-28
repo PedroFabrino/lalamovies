@@ -8,9 +8,11 @@ import {
   NewRequestEpisode,
 } from '../db';
 
-export interface ConsumedEpisodeItem extends RequestEpisode {
+export interface PlayedEpisodeItem extends RequestEpisode {
   requestTitle: string;
   requestKeepFlag: boolean;
+  requestDownloadedAt: string | null;
+  requestRequestedAt: string;
 }
 
 export type InsertRequestEpisode = Omit<NewRequestEpisode, 'id'> & { id?: string };
@@ -24,7 +26,7 @@ export interface IEpisodesRepository {
   findByLibraryPath(jellyfinPath: string): RequestEpisode | undefined;
   update(id: string, fields: Partial<Omit<RequestEpisode, 'id'>>): void;
   countUnprunedByRequestId(requestId: string): number;
-  findConsumedEpisodes(): ConsumedEpisodeItem[];
+  findPlayedEpisodes(): PlayedEpisodeItem[];
   findActiveSeasonPackRequests(): DownloadRequest[];
 }
 
@@ -117,7 +119,8 @@ export class EpisodesRepository implements IEpisodesRepository {
     return res ? Number(res.count) : 0;
   }
 
-  findConsumedEpisodes(): ConsumedEpisodeItem[] {
+  /** Episodes with any recorded play date. This does not mean fully watched. */
+  findPlayedEpisodes(): PlayedEpisodeItem[] {
     const rows = this.db
       .select({
         id: requestEpisodes.id,
@@ -134,6 +137,8 @@ export class EpisodesRepository implements IEpisodesRepository {
         prunedAt: requestEpisodes.prunedAt,
         requestTitle: downloadRequests.title,
         requestKeepFlag: downloadRequests.keepFlag,
+        requestDownloadedAt: downloadRequests.downloadedAt,
+        requestRequestedAt: downloadRequests.requestedAt,
       })
       .from(requestEpisodes)
       .innerJoin(downloadRequests, eq(requestEpisodes.requestId, downloadRequests.id))
@@ -164,6 +169,8 @@ export class EpisodesRepository implements IEpisodesRepository {
       prunedAt: r.prunedAt,
       requestTitle: r.requestTitle,
       requestKeepFlag: Boolean(r.requestKeepFlag),
+      requestDownloadedAt: r.requestDownloadedAt,
+      requestRequestedAt: r.requestRequestedAt,
     }));
   }
 

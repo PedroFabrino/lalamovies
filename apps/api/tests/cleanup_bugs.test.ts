@@ -171,6 +171,7 @@ describe('Cleanup Bug Reproduction - Issue: full library marked for deletion wit
 
   describe('Bug C: Cron Timing Jitter in executePendingCleanups', () => {
     it('executes cleanups scheduled ~24h ago even if cron fires a few seconds before the exact millisecond', async () => {
+      dbInstance.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       const cleanup = new CleanupService(
         dbInstance.db,
         mockQb,

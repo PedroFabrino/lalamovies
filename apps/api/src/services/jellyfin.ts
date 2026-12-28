@@ -277,7 +277,7 @@ export class JellyfinService implements IJellyfinService {
             item.Path &&
             (item.UserData?.LastPlayedDate ||
               item.UserData?.Played ||
-              typeof item.UserData?.PlaybackPositionTicks === 'number')
+              (item.UserData?.PlaybackPositionTicks ?? 0) > 0)
           ) {
             const isFullyConsumed = isMediaFullyConsumed(
               {

@@ -13,6 +13,7 @@ describe('AdminConfigTab', () => {
       discord_webhook_url: 'https://discord.com/api/webhooks/123/xyz',
       tmdb_api_key: 'test_tmdb_key',
       anime_include_adult: false,
+      cleanup_watched_retention_days: 14,
     },
     isSavingConfig: false,
     configSuccessMessage: null,
@@ -41,6 +42,11 @@ describe('AdminConfigTab', () => {
     const thresholdInput = wrapper.find('#media_consumption_threshold');
     expect(thresholdInput.exists()).toBe(true);
     expect((thresholdInput.element as HTMLInputElement).value).toBe('90');
+  });
+
+  it('renders the watched retention input with the configured value', () => {
+    const wrapper = mount(AdminConfigTab, { props: defaultProps });
+    expect((wrapper.find('#cleanup_watched_retention_days').element as HTMLInputElement).value).toBe('14');
   });
 
   it('emits saveConfig when the system settings form is submitted', async () => {

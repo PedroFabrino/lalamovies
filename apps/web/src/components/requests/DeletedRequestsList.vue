@@ -234,32 +234,13 @@
 
                 <!-- Actions -->
                 <td class="py-3.5 px-4 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    :disabled="item.isActiveOrPresent"
-                    class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                    :class="item.isActiveOrPresent
-                      ? 'bg-zinc-800 text-zinc-500 border border-zinc-700'
-                      : 'bg-indigo-600 hover:bg-indigo-500 text-white'"
-                    :title="item.isActiveOrPresent ? 'Already active or present in library' : 'Re-download this title'"
-                    data-testid="redownload-button"
-                    @click="$emit('redownload', item)"
-                  >
-                    <svg
-                      class="w-3.5 h-3.5"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                      />
-                    </svg>
-                    <span>Redownload</span>
-                  </button>
+                  <DeletedRequestActions
+                    :item="item"
+                    :season-ids="seasonRedownloadIds(item)"
+                    :busy="batchRedownloading"
+                    @redownload-now="$emit('batch-redownload', $event)"
+                    @choose-source="$emit('redownload', item)"
+                  />
                 </td>
               </tr>
             </tbody>
@@ -275,6 +256,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import { DownloadRequest } from '../../stores/requests';
 import { formatMediaType, formatDate, formatMediaSubtitle } from '../../lib/formatters';
 import DeletedRequestsToolbar from './DeletedRequestsToolbar.vue';
+import DeletedRequestActions from './DeletedRequestActions.vue';
 
 const props = defineProps<{
   items: DownloadRequest[];
@@ -301,6 +283,29 @@ const visibleItems = computed(() =>
 const eligibleVisibleItems = computed(() =>
   visibleItems.value.filter((i) => !i.isActiveOrPresent)
 );
+
+const seasonIds = computed(() => {
+  const seasons = new Map<string, Map<number, string>>();
+  for (const i of eligibleVisibleItems.value) {
+    if (i.seasonNumber == null || i.episodeNumber == null) continue;
+    const key = seasonKey(i);
+    const episodes = seasons.get(key) ?? new Map<number, string>();
+    // An episode can have several deleted rows; keep the first one listed
+    if (!episodes.has(i.episodeNumber)) episodes.set(i.episodeNumber, i.id);
+    seasons.set(key, episodes);
+  }
+  return seasons;
+});
+
+function seasonKey(i: DownloadRequest): string {
+  return [i.metadataSource, i.metadataId, i.mediaType === 'private', i.seasonNumber].join(':');
+}
+
+function seasonRedownloadIds(i: DownloadRequest): string[] {
+  if (i.seasonNumber == null || i.episodeNumber == null) return [];
+  const episodes = seasonIds.value.get(seasonKey(i)) ?? new Map<number, string>();
+  return Array.from(episodes.entries()).sort((a, b) => a[0] - b[0]).map(([, id]) => id);
+}
 
 const allVisibleEligibleSelected = computed(
   () =>

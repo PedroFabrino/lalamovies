@@ -315,7 +315,7 @@ describe('Episodic Pruning & Tracking', () => {
     ]);
 
     // Prune under pressure for 500 bytes deficit
-    const freed = await app.episodicPruning.pruneConsumedEpisodesUnderPressure(500);
+    const freed = await app.episodicPruning.pruneConsumedEpisodesUnderPressure(500, new Set([ep1.id, ep2.id]), 0);
     expect(freed).toBe(1000);
 
     // ep1 was pruned, ep2 kept

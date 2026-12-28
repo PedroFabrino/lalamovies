@@ -6,6 +6,7 @@ import { IQBittorrentService } from './qbittorrent';
 import { IFileSystemService } from './fileSystem';
 import { IJellyfinService } from './jellyfin';
 import { extractEpisodeInfo } from '../utils/torrentTitleCleaner';
+import { isWatchedRetentionElapsed } from '../utils/watchedRetention';
 
 export interface PruneEpisodeResult {
   success: boolean;
@@ -16,7 +17,11 @@ export interface PruneEpisodeResult {
 export interface IEpisodicPruningService {
   pruneEpisode(episodeId: string): Promise<PruneEpisodeResult>;
   backfillExistingSeasonPacks(): Promise<number>;
-  pruneConsumedEpisodesUnderPressure(deficitBytes: number): Promise<number>;
+  pruneConsumedEpisodesUnderPressure(
+    deficitBytes: number,
+    consumedEpisodeIds: ReadonlySet<string>,
+    retentionDays: number
+  ): Promise<number>;
 }
 
 export class EpisodicPruningService implements IEpisodicPruningService {
@@ -231,10 +236,21 @@ export class EpisodicPruningService implements IEpisodicPruningService {
     return backfilledCount;
   }
 
-  async pruneConsumedEpisodesUnderPressure(deficitBytes: number): Promise<number> {
+  async pruneConsumedEpisodesUnderPressure(
+    deficitBytes: number,
+    consumedEpisodeIds: ReadonlySet<string>,
+    retentionDays: number
+  ): Promise<number> {
     if (deficitBytes <= 0) return 0;
 
-    const consumedEpisodes = this.episodesRepo.findConsumedEpisodes();
+    const consumedEpisodes = this.episodesRepo.findPlayedEpisodes().filter(
+      (ep) =>
+        consumedEpisodeIds.has(ep.id) &&
+        isWatchedRetentionElapsed(
+          { lastPlayedAt: ep.lastPlayedAt, downloadedAt: ep.requestDownloadedAt, requestedAt: ep.requestRequestedAt },
+          retentionDays
+        )
+    );
     let totalFreed = 0;
 
     for (const ep of consumedEpisodes) {

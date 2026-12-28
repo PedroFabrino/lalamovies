@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { buildApp } from '../src/app';
-import { downloadRequests, users } from '../src/db/schema';
+import { downloadRequests, users, systemConfig } from '../src/db/schema';
 import { MockJellyfinService } from './fixtures/mockJellyfin';
 import { MockQBittorrentService } from './fixtures/mockQBittorrent';
 
@@ -100,6 +100,7 @@ describe('Deleted Requests History & Redownload API', () => {
     });
 
     it('automated cleanup records deleted_at and deletion_reason: cleanup', async () => {
+      app.db.update(systemConfig).set({ value: 'false' }).where(eq(systemConfig.key, 'cleanup_skip_unwatched')).run();
       app.db.insert(downloadRequests).values({
         id: 'req_auto_clean',
         userId: regularUserId,
