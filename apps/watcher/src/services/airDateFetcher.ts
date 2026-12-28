@@ -39,6 +39,7 @@ interface TmdbSeasonResponse {
 interface TmdbShowResponse {
   next_episode_to_air?: {
     season_number?: number;
+    episode_number?: number;
     air_date?: string;
   } | null;
 }
@@ -208,7 +209,9 @@ export async function fetchTmdbAirDate(
           }
         }
 
-        if (data.air_date) {
+        // The season's date is the premiere's, so it says nothing about a later episode.
+        const isLaterEpisode = Boolean(targetEpisode && targetEpisode > 1 && data.episodes?.length);
+        if (data.air_date && !isLaterEpisode) {
           return data.air_date.slice(0, 10);
         }
       } else {
@@ -223,7 +226,10 @@ export async function fetchTmdbAirDate(
       if (showRes.ok) {
         const showData = (await showRes.json()) as TmdbShowResponse;
         const nextEpisode = showData.next_episode_to_air;
-        if (nextEpisode && nextEpisode.season_number === sNum && nextEpisode.air_date) {
+        const isOtherEpisode = Boolean(
+          targetEpisode && nextEpisode?.episode_number !== undefined && nextEpisode.episode_number !== targetEpisode
+        );
+        if (nextEpisode && nextEpisode.season_number === sNum && nextEpisode.air_date && !isOtherEpisode) {
           return nextEpisode.air_date.slice(0, 10);
         }
       }

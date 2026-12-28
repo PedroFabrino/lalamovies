@@ -53,10 +53,15 @@ export class WaitlistCheckService {
 
     let checkMessage = 'Checked trackers';
 
+    // A later episode without a date would only be parked again, so it is searched for.
+    const searchUndated =
+      currentEntry.status === 'checking' && (currentEntry.targetEpisode ?? 0) > 1 && !currentEntry.tmdbReleaseDate;
+
     if (
-      currentEntry.status === 'pending_release' ||
-      !currentEntry.tmdbReleaseDate ||
-      (currentEntry.seasonNumber && currentEntry.seasonNumber > 1)
+      !searchUndated &&
+      (currentEntry.status === 'pending_release' ||
+        !currentEntry.tmdbReleaseDate ||
+        (currentEntry.seasonNumber && currentEntry.seasonNumber > 1))
     ) {
       if (releaseGating) {
         const result = await releaseGating.checkOrHealEntry(currentEntry);

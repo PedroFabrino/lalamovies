@@ -15,6 +15,8 @@ export interface DiagnosticCandidate {
 
 export interface DiagnosticEvaluationResult {
   qualifying: DiagnosticCandidate[];
+  /** Releases of the target itself, whatever their quality. */
+  matched: number;
   diagnostic: string;
 }
 
@@ -124,5 +126,5 @@ export function evaluateCandidatesDiagnostic(
     diagnostic = `Found ${qualifying.length} qualifying releases; selecting top scored`;
   }
 
-  return { qualifying, diagnostic };
+  return { qualifying, matched: episodeMatches.length, diagnostic };
 }

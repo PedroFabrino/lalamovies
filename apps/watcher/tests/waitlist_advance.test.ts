@@ -380,6 +380,7 @@ describe('POST /waitlist/:id/advance (#191)', () => {
             next_episode_to_air: {
               season_number: 1,
               episode_number: 3,
+              air_date: '2024-01-15',
             },
           }),
         } as any;

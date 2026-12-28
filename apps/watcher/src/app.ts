@@ -10,6 +10,8 @@ import { EpisodicTrackingService } from './services/episodicTracking';
 import { WaitlistCheckService } from './services/waitlistCheck';
 import { SmartGate } from './services/smartGate';
 import { SmartUnlockJob } from './jobs/smartUnlockJob';
+import { WaitlistSweepJob } from './jobs/waitlistSweepJob';
+import { AdminAlerter } from './services/adminAlerts';
 import { runWatcherLegacyAnilistMigration } from './services/legacyAnilistMigration';
 
 export interface WatcherAppOptions {
@@ -52,6 +54,7 @@ declare module 'fastify' {
     episodic: EpisodicTrackingService;
     checker: WaitlistCheckService;
     smartJob: SmartUnlockJob;
+    sweepJob: WaitlistSweepJob;
     movieGraceHours: number;
     episodeGraceHours: number;
     newReleaseThresholdDays: number;
@@ -203,8 +206,27 @@ export function buildWatcherApp(options: WatcherAppOptions = {}): FastifyInstanc
     },
   });
 
+  const sweepJob = new WaitlistSweepJob({
+    db,
+    tmdbApiKey,
+    episodic,
+    alerter: new AdminAlerter({
+      mainApiUrl: options.mainApiUrl,
+      serviceApiKey,
+      logger: { warn: (msg) => app.log.warn(msg) },
+    }),
+    countMatches: (entry) => poller.countMatches(entry),
+    isEnabled: () => poller.checkWaitlistEnabled(),
+    logger: {
+      info: (msg) => app.log.info(msg),
+      warn: (msg) => app.log.warn(msg),
+      error: (msg, err) => app.log.error(err, msg),
+    },
+  });
+
   if (options.startPoller) {
     smartJob.start();
+    sweepJob.start();
   }
 
   const checker =
@@ -229,6 +251,7 @@ export function buildWatcherApp(options: WatcherAppOptions = {}): FastifyInstanc
   app.decorate('episodic', episodic);
   app.decorate('checker', checker);
   app.decorate('smartJob', smartJob);
+  app.decorate('sweepJob', sweepJob);
   app.decorate('movieGraceHours', movieGraceHours);
   app.decorate('episodeGraceHours', episodeGraceHours);
   app.decorate('newReleaseThresholdDays', newReleaseThresholdDays);
@@ -250,6 +273,7 @@ export function buildWatcherApp(options: WatcherAppOptions = {}): FastifyInstanc
   app.addHook('onClose', async () => {
     poller.stop();
     smartJob.stop();
+    sweepJob.stop();
     submitter.stop();
     releaseGating.stopCrons();
     sqlite.close();

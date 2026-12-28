@@ -208,17 +208,13 @@ export class WatcherPoller {
     return this.searchEntry(current, options);
   }
 
-  private async searchEntry(entry: WatchRequest, options?: PollEntryOptions): Promise<PollEntryResult> {
-    if (this.submitter?.isEntrySubmitting(entry.id)) {
-      return { notified: false, diagnostic: 'Submission already in progress' };
-    }
-
+  private async findCandidates(entry: WatchRequest) {
     const alternateTitles =
       (entry.mediaType === 'anime' || entry.mediaType === 'tv_show') && entry.metadataId && this.tmdbApiKey
         ? await resolveTitleAliases(entry, this.tmdbApiKey)
         : { aliases: [] };
 
-    const candidates = await this.prowlarr.searchForEntry({
+    return this.prowlarr.searchForEntry({
       mediaType: entry.mediaType,
       title: entry.title,
       year: entry.year,
@@ -228,7 +224,25 @@ export class WatcherPoller {
       romajiTitle: alternateTitles.romajiTitle,
       aliases: alternateTitles.aliases,
     });
+  }
 
+  /** Releases of the target episode on the indexers, whatever their quality. Throws when the search fails. */
+  async countMatches(entry: WatchRequest): Promise<number> {
+    if (this.prowlarr.isConfigured?.() === false) throw new Error('Prowlarr is not configured');
+    const failedBefore = this.prowlarr.failedSearches;
+    // Releases of other titles score below this: their penalty outweighs every bonus.
+    const relevant = (await this.findCandidates(entry)).filter((c) => c.score > -400);
+    const { matched } = evaluateCandidatesDiagnostic(entry, relevant);
+    if (matched === 0 && this.prowlarr.failedSearches !== failedBefore) throw new Error('Indexer search failed');
+    return matched;
+  }
+
+  private async searchEntry(entry: WatchRequest, options?: PollEntryOptions): Promise<PollEntryResult> {
+    if (this.submitter?.isEntrySubmitting(entry.id)) {
+      return { notified: false, diagnostic: 'Submission already in progress' };
+    }
+
+    const candidates = await this.findCandidates(entry);
     const { qualifying, diagnostic } = evaluateCandidatesDiagnostic(entry, candidates);
     const now = new Date().toISOString();
 

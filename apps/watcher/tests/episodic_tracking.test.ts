@@ -63,7 +63,7 @@ describe('Episodic Tracking & Next Target Advancement (Ticket 07)', () => {
             ok: true,
             status: 200,
             json: async () => ({
-              episodes: Array.from({ length: 10 }, (_, i) => ({ episode_number: i + 1 })),
+              episodes: Array.from({ length: 10 }, (_, i) => ({ episode_number: i + 1, air_date: '2019-06-01' })),
             }),
           };
         }
@@ -132,7 +132,7 @@ describe('Episodic Tracking & Next Target Advancement (Ticket 07)', () => {
             ok: true,
             status: 200,
             json: async () => ({
-              episodes: Array.from({ length: 10 }, (_, i) => ({ episode_number: i + 1 })),
+              episodes: Array.from({ length: 10 }, (_, i) => ({ episode_number: i + 1, air_date: '2019-06-01' })),
             }),
           };
         }
@@ -185,7 +185,7 @@ describe('Episodic Tracking & Next Target Advancement (Ticket 07)', () => {
             ok: true,
             status: 200,
             json: async () => ({
-              episodes: Array.from({ length: 26 }, (_, i) => ({ episode_number: i + 1 })),
+              episodes: Array.from({ length: 26 }, (_, i) => ({ episode_number: i + 1, air_date: '2019-06-01' })),
             }),
           };
         }
@@ -272,6 +272,7 @@ describe('Episodic Tracking & Next Target Advancement (Ticket 07)', () => {
               next_episode_to_air: {
                 episode_number: 4,
                 season_number: 1,
+                air_date: '2020-01-01',
               },
             }),
           };

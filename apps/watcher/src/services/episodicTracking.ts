@@ -3,6 +3,7 @@ import { isUnchanged, unchanged } from '../utils/entryGuard';
 import { WatcherDatabase } from '../db';
 import { watchRequests, WatchRequest } from '../db/schema';
 import { deleteDiscordMessage } from './notifications';
+import { daysBetween, FINALE_GRACE_DAYS, resolveEpisodeState, TmdbSeason, TmdbShow } from './episodeState';
 
 export interface EpisodicTrackingLogger {
   info: (msg: string) => void;
@@ -60,9 +61,9 @@ export class EpisodicTrackingService {
     return this.completeEntry(entry.id, { condition: unchanged(entry) });
   }
 
-  private completeEntry(
+  completeEntry(
     id: string,
-    options?: { triggeredCount?: number; condition?: ReturnType<typeof unchanged> }
+    options?: { triggeredCount?: number; condition?: ReturnType<typeof unchanged>; lastCheckResult?: string }
   ): WatchRequest | null {
     const now = new Date().toISOString();
     const { changes } = this.db
@@ -76,6 +77,7 @@ export class EpisodicTrackingService {
         prowlarrReleaseTitle: null,
         prowlarrReleaseMagnet: null,
         prowlarrReleaseScore: null,
+        lastCheckResult: options?.lastCheckResult,
         updatedAt: now,
       })
       .where(options?.condition ?? eq(watchRequests.id, id))
@@ -166,66 +168,40 @@ export class EpisodicTrackingService {
         return this.db.select().from(watchRequests).where(eq(watchRequests.id, entry.id)).get() || null;
       }
 
-      interface TmdbEpInfo {
-        episode_number: number;
-        air_date?: string | null;
-      }
-      interface TmdbSeasonData {
-        episodes?: TmdbEpInfo[];
-        episode_count?: number;
-      }
-      interface TmdbShowData {
-        next_episode_to_air?: {
-          season_number?: number;
-          episode_number?: number;
-        } | null;
-      }
+      const seasonData = (await seasonRes.json()) as TmdbSeason;
+      const showData = (await showRes.json()) as TmdbShow;
+      const today = new Date().toISOString().slice(0, 10);
 
-      const seasonData = (await seasonRes.json()) as TmdbSeasonData;
-      const showData = (await showRes.json()) as TmdbShowData;
+      const episodeCount = seasonData.episodes?.length || (seasonData.episode_count ?? 0);
+      const nextTargetEpisode = (entry.targetEpisode ?? 1) + 1;
+      const next = resolveEpisodeState(nextTargetEpisode, sNum, seasonData, showData, today);
 
-      const episodeCount =
-        seasonData.episodes && seasonData.episodes.length > 0
-          ? seasonData.episodes.length
-          : (seasonData.episode_count ?? 0);
-      const nextEpisodeToAir = showData.next_episode_to_air ?? null;
-
-      const currentTarget = entry.targetEpisode ?? 1;
-      const maxEpisodeNumber =
-        seasonData.episodes && seasonData.episodes.length > 0
-          ? Math.max(...seasonData.episodes.map((e: TmdbEpInfo) => e.episode_number))
-          : episodeCount;
-
-      const hasEpisodeCeiling = maxEpisodeNumber > 0;
-      const hasNextEpisodeThisSeason = Boolean(
-        nextEpisodeToAir &&
-          (nextEpisodeToAir.season_number === undefined || nextEpisodeToAir.season_number === sNum)
-      );
-
-      let isSeasonComplete = false;
-      if (hasNextEpisodeThisSeason) {
-        isSeasonComplete = false;
-      } else if (hasEpisodeCeiling) {
-        isSeasonComplete =
-          currentTarget >= maxEpisodeNumber || (episodeCount > 0 && newTriggeredCount >= episodeCount);
+      let isSeasonComplete: boolean;
+      if (next.kind === 'finished') {
+        // Right after a finale TMDB may still be missing episodes, so the sweep closes the season later.
+        isSeasonComplete = !next.lastAirDate || daysBetween(next.lastAirDate, today) >= FINALE_GRACE_DAYS;
+      } else if (next.kind === 'unknown') {
+        const nextToAir = showData.next_episode_to_air;
+        const airsThisSeason = Boolean(
+          nextToAir && (nextToAir.season_number === undefined || nextToAir.season_number === sNum)
+        );
+        isSeasonComplete = episodeCount === 0 && !airsThisSeason;
       } else {
-        isSeasonComplete = true;
+        isSeasonComplete = false;
       }
 
       if (!isSeasonComplete) {
-        // Next episode exists and more episodes remain in the season
-        const nextTargetEpisode = currentTarget + 1;
-        const nextEp = seasonData.episodes?.find((e: TmdbEpInfo) => e.episode_number === nextTargetEpisode);
-        const nextEpAirDate = nextEp?.air_date ? nextEp.air_date.slice(0, 10) : null;
-        const today = new Date().toISOString().slice(0, 10);
-        const nextStatus = nextEpAirDate && nextEpAirDate > today ? 'pending_release' : 'checking';
+        // Next episode exists, or may still appear
+        const nextEpAirDate = next.kind === 'released' || next.kind === 'upcoming' ? next.airDate : null;
+        const nextStatus = next.kind === 'upcoming' ? 'pending_release' : 'checking';
 
         const { changes } = this.db
           .update(watchRequests)
           .set({
             status: nextStatus,
             targetEpisode: nextTargetEpisode,
-            tmdbReleaseDate: nextEpAirDate || entry.tmdbReleaseDate,
+            // The previous episode's date would mark this one as already released.
+            tmdbReleaseDate: nextEpAirDate,
             triggeredCount: newTriggeredCount,
             failureCount: 0,
             notifyAt: null,
@@ -240,7 +216,7 @@ export class EpisodicTrackingService {
         if (changes === 0) return null;
 
         this.logger?.info(
-          `EpisodicTracking: advanced "${entry.title}" to episode ${nextTargetEpisode} (${newTriggeredCount}/${episodeCount}). Status -> checking.`
+          `EpisodicTracking: advanced "${entry.title}" to episode ${nextTargetEpisode} (${newTriggeredCount}/${episodeCount}). Status -> ${nextStatus}.`
         );
       } else {
         const completed = this.completeEntry(entry.id, {

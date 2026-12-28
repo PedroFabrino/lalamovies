@@ -34,6 +34,8 @@ export interface WatcherProwlarrOptions {
 export class WatcherProwlarrService {
   private prowlarrUrl: string;
   private apiKey: string;
+  /** Searches that failed so far. They return no results, which alone does not mean "nothing found". */
+  failedSearches = 0;
 
   constructor(options: WatcherProwlarrOptions = {}) {
     this.prowlarrUrl = (options.prowlarrUrl || process.env.PROWLARR_URL || 'http://localhost:9696').replace(/\/+$/, '');
@@ -61,10 +63,12 @@ export class WatcherProwlarrService {
         },
       });
     } catch {
+      this.failedSearches++;
       return [];
     }
 
     if (!response.ok) {
+      this.failedSearches++;
       return [];
     }
 

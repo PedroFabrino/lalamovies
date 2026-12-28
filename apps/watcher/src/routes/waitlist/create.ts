@@ -57,9 +57,8 @@ export const waitlistCreateRoutes: FastifyPluginAsync = async (app) => {
 
     // Guard 3: Cross-user duplicate active waitlist check with asymmetry and title normalization
     const isBodySeries = body.mediaType === 'tv_show' || body.mediaType === 'anime';
-    // An errored entry heals on a later poll, so a Smart request has to settle it too.
-    const activeStatuses: WatchRequest['status'][] = ['pending_release', 'checking', 'notified', 'triggered'];
-    if (isSmartRequest(body)) activeStatuses.push('error');
+    // An errored entry heals on a later poll, so ignoring it would leave a duplicate behind.
+    const activeStatuses: WatchRequest['status'][] = ['pending_release', 'checking', 'notified', 'triggered', 'error'];
     const activeEntries = app.db
       .select()
       .from(watchRequests)
