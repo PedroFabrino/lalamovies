@@ -126,6 +126,7 @@ export function formatStatusText(entry: WaitlistEntry, nowMs: number = Date.now(
       ? 'Release Found (Queued)'
       : `Release Found (${formatGraceRemaining(remainingMs)})`;
   }
+  if (entry.smart && entry.smartWaiting && entry.status === 'checking') return 'Waiting for You';
   return STATUS_CONFIGS[entry.status]?.label || entry.status;
 }
 

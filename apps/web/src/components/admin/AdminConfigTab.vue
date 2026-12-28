@@ -182,6 +182,8 @@
               Minimum time after watching before cleanup
             </p>
           </div>
+
+          <AdminSmartSettings :config-form="configForm" />
         </div>
 
         <div>
@@ -328,6 +330,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
+import AdminSmartSettings from './AdminSmartSettings.vue';
 import AdminPreferredIndexerCard from './AdminPreferredIndexerCard.vue';
 import AdminJellyfinCard, { type JellyfinStatusInfo } from './AdminJellyfinCard.vue';
 import AdminTranscriptionCard, { type TranscriptionFormData } from './AdminTranscriptionCard.vue';
@@ -345,6 +348,8 @@ export interface ConfigFormData {
   anime_include_adult?: boolean;
   cleanup_skip_unwatched?: boolean;
   cleanup_watched_retention_days?: number;
+  smart_initial_episodes?: number;
+  smart_watch_trigger?: number;
 }
 
 defineProps<{

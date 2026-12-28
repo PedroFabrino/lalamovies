@@ -78,6 +78,12 @@
             </button>
           </span>
           <span
+            v-if="entry.smart"
+            class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-950/80 text-indigo-300 border border-indigo-800/60"
+            data-testid="entry-smart-badge"
+            title="Downloads the next episodes as you watch"
+          >🧠 Smart</span>
+          <span
             v-if="entry.tmdbReleaseDate"
             class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-900 text-amber-300 border border-amber-800/50 flex items-center gap-1"
             data-testid="entry-release-date-badge"

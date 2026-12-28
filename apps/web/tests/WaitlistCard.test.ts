@@ -42,6 +42,15 @@ describe('WaitlistCard.vue (#188)', () => {
     expect(wrapper.find('[data-testid="entry-co-requester-count"]').text()).toContain('+2');
   });
 
+  it('marks Smart entries and says when they wait for the user', () => {
+    const lastCheckResult = 'Waiting for you to watch E01 before downloading E04';
+    const wrapper = mount(WaitlistCard, { props: { entry: { ...baseEntry, smart: true, smartWaiting: true, lastCheckResult } } });
+    expect(wrapper.find('[data-testid="entry-smart-badge"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="entry-status-badge"]').text()).toContain('Waiting for You');
+    expect(wrapper.find('[data-testid="entry-diagnostic"]').text()).toBe(lastCheckResult);
+    expect(mount(WaitlistCard, { props: { entry: baseEntry } }).find('[data-testid="entry-smart-badge"]').exists()).toBe(false);
+  });
+
   it('renders status badge and status text for checking', () => {
     const wrapper = mount(WaitlistCard, {
       props: {

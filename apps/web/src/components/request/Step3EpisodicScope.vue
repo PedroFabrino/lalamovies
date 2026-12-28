@@ -8,11 +8,14 @@
         Download Scope
       </label>
       <span class="text-[11px] text-zinc-500">
-        Choose whether to fetch the full season or a single episode
+        Choose what to download
       </span>
     </div>
 
-    <div class="grid grid-cols-2 gap-3">
+    <div
+      class="grid gap-3"
+      :class="smartAvailable ? 'grid-cols-3' : 'grid-cols-2'"
+    >
       <button
         type="button"
         class="py-1.5 px-3 rounded-lg border text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer"
@@ -34,6 +37,19 @@
       >
         <span>🎬</span>
         <span>Single Episode</span>
+      </button>
+      <button
+        v-if="smartAvailable"
+        type="button"
+        data-testid="smart-scope-btn"
+        class="py-1.5 px-3 rounded-lg border text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer"
+        :class="downloadGranularity === 'smart'
+          ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200'
+          : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200'"
+        @click="$emit('granularityChange', 'smart')"
+      >
+        <span>🧠</span>
+        <span>Smart</span>
       </button>
     </div>
 
@@ -57,12 +73,12 @@
         >
       </div>
 
-      <div v-if="downloadGranularity === 'episode'">
+      <div v-if="downloadGranularity !== 'season'">
         <label
           for="step3EpisodeNumber"
           class="block text-xs font-medium text-zinc-400 mb-1"
         >
-          Episode Number
+          {{ downloadGranularity === 'smart' ? 'Start at Episode' : 'Episode Number' }}
         </label>
         <input
           id="step3EpisodeNumber"
@@ -78,9 +94,7 @@
     </div>
 
     <p class="text-xs text-zinc-500">
-      {{ downloadGranularity === 'season'
-        ? 'Downloads the entire season pack (default capped at 25 GB).'
-        : 'Downloads a single specific episode (default capped at 2 GB).' }}
+      {{ SCOPE_HINTS[downloadGranularity] }}
     </p>
 
     <!-- Waitlist Next Season Checkbox (Ticket 03) -->
@@ -159,10 +173,18 @@
 
 <script setup lang="ts">
 import type { MediaType } from '../../stores/requests';
+import type { DownloadScope } from '../../composables/useSmartRequest';
+
+const SCOPE_HINTS: Record<DownloadScope, string> = {
+  season: 'Downloads the entire season pack (default capped at 25 GB).',
+  episode: 'Downloads a single specific episode (default capped at 2 GB).',
+  smart: 'Downloads the first episodes now, then the next ones as you watch.',
+};
 
 defineProps<{
   mediaType: MediaType;
-  downloadGranularity: 'season' | 'episode';
+  downloadGranularity: DownloadScope;
+  smartAvailable?: boolean;
   seasonNumber: number | null;
   episodeNumber: number | null;
   waitlistNextSeason: boolean;
@@ -171,7 +193,7 @@ defineProps<{
 }>();
 
 defineEmits<{
-  (e: 'granularityChange', val: 'season' | 'episode'): void;
+  (e: 'granularityChange', val: DownloadScope): void;
   (e: 'seasonOrEpisodeChange'): void;
   (e: 'update:seasonNumber', val: number | null): void;
   (e: 'update:episodeNumber', val: number | null): void;

@@ -14,6 +14,8 @@ describe('AdminConfigTab', () => {
       tmdb_api_key: 'test_tmdb_key',
       anime_include_adult: false,
       cleanup_watched_retention_days: 14,
+      smart_initial_episodes: 4,
+      smart_watch_trigger: 2,
     },
     isSavingConfig: false,
     configSuccessMessage: null,
@@ -47,6 +49,12 @@ describe('AdminConfigTab', () => {
   it('renders the watched retention input with the configured value', () => {
     const wrapper = mount(AdminConfigTab, { props: defaultProps });
     expect((wrapper.find('#cleanup_watched_retention_days').element as HTMLInputElement).value).toBe('14');
+  });
+
+  it('renders both Smart settings with the configured values', () => {
+    const wrapper = mount(AdminConfigTab, { props: defaultProps });
+    expect((wrapper.find('#smart_initial_episodes').element as HTMLInputElement).value).toBe('4');
+    expect((wrapper.find('#smart_watch_trigger').element as HTMLInputElement).value).toBe('2');
   });
 
   it('emits saveConfig when the system settings form is submitted', async () => {

@@ -127,7 +127,8 @@
         :is-submitting="isSubmitting"
         :is-manual-torrents-enabled="isManualTorrentsEnabled"
         :is-streaming-enabled="isStreamingEnabled"
-        :download-granularity="downloadGranularity"
+        :download-granularity="downloadScope"
+        :smart-available="isSmartAvailable"
         :active-anime-title="activeAnimeTitle"
         :input-mode="inputMode"
         :magnet-link="magnetLink"
@@ -150,7 +151,7 @@
         :format-media-type="formatMediaType"
         :format-bytes="formatBytes"
         @back="currentStep = 2; step3Error = null"
-        @confirm="handleConfirmRequest"
+        @confirm="onConfirm"
         @apply-season-to-all="applySeasonToAll"
         @remove-batch-item="removeBatchItem"
         @navigate-to-waitlist-with-metadata="navigateToWaitlistWithMetadata"
@@ -160,8 +161,8 @@
         @switch-to-manual-upload="switchToManualUpload"
         @handle-fallback-file-change="handleFallbackFileChange"
         @handle-instant-stream-candidate="handleInstantStreamCandidate"
-        @season-or-episode-change="onSeasonOrEpisodeChange"
-        @granularity-change="onGranularityChange"
+        @season-or-episode-change="onScopeTargetChange"
+        @granularity-change="onScopeChange"
       />
     </main>
 
@@ -199,6 +200,7 @@ import {
   BatchItem,
   CanonicalRequestSummary,
 } from '../composables/useRequestData';
+import { useSmartRequest } from '../composables/useSmartRequest';
 
 export type { MetadataCandidate, ReleaseCandidate, BatchItem, CanonicalRequestSummary };
 
@@ -287,4 +289,19 @@ const {
   handleConfirmRequest,
   hasCjk,
 } = useRequestData();
+
+const { downloadScope, isSmartAvailable, onScopeChange, onScopeTargetChange, onConfirm } = useSmartRequest({
+  currentStep,
+  mediaType,
+  inputMode,
+  downloadGranularity,
+  seasonNumber,
+  episodeNumber,
+  selectedCandidate,
+  isSubmitting,
+  step3Error,
+  onGranularityChange,
+  onSeasonOrEpisodeChange,
+  handleConfirmRequest,
+});
 </script>

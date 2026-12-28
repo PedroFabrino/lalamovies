@@ -41,6 +41,7 @@
     <Step3EpisodicScope
       :media-type="mediaType"
       :download-granularity="downloadGranularity"
+      :smart-available="smartAvailable"
       :season-number="seasonNumber"
       :episode-number="episodeNumber"
       :waitlist-next-season="waitlistNextSeason"
@@ -57,7 +58,7 @@
 
     <!-- Duplicate Request Confirmation Banner (Ticket 04) -->
     <div
-      v-if="existingRequest"
+      v-if="existingRequest && !isSmart"
       data-testid="duplicate-already-exists-banner"
       class="p-5 sm:p-6 bg-emerald-950/40 border border-emerald-500/40 rounded-xl space-y-4"
     >
@@ -114,7 +115,7 @@
 
     <!-- Release Selection and Explorer Section -->
     <Step3ReleaseSection
-      v-if="!existingRequest || forceDownload"
+      v-if="!isSmart && (!existingRequest || forceDownload)"
       :input-mode="inputMode"
       :is-searching-releases="isSearchingReleases"
       :selected-candidate="selectedCandidate"
@@ -169,7 +170,7 @@
       </button>
       <button
         type="button"
-        :disabled="!isManualTorrentsEnabled || isSubmitting || isCheckingExists || ((!existingRequest || forceDownload) && ((inputMode === 'file' && validBatchItems.length === 0) || (inputMode === 'magnet' && !magnetLink.trim()) || (inputMode === 'search' && (isSearchingReleases || (isManualFallbackInStep3 ? (manualFallbackMode === 'magnet' ? !fallbackMagnetLink.trim() : !fallbackFile) : (!selectedRelease && !recommendedRelease))))))"
+        :disabled="isSmart ? (isSubmitting || !(seasonNumber! >= 1) || !(episodeNumber! >= 1)) : !isManualTorrentsEnabled || isSubmitting || isCheckingExists || ((!existingRequest || forceDownload) && ((inputMode === 'file' && validBatchItems.length === 0) || (inputMode === 'magnet' && !magnetLink.trim()) || (inputMode === 'search' && (isSearchingReleases || (isManualFallbackInStep3 ? (manualFallbackMode === 'magnet' ? !fallbackMagnetLink.trim() : !fallbackFile) : (!selectedRelease && !recommendedRelease))))))"
         class="px-6 py-2.5 bg-gradient-to-r from-accent-violet to-accent-indigo hover:opacity-90 text-white text-sm font-semibold rounded-lg shadow glow-violet transition flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         @click="$emit('confirm')"
       >
@@ -199,11 +200,13 @@
               ? (submitProgress.total > 1
                 ? `Submitting (${submitProgress.current}/${submitProgress.total})...`
                 : 'Submitting...')
-              : (existingRequest && !forceDownload)
-                ? 'Add to My Dashboard'
-                : validBatchItems.length > 1
-                  ? `Confirm & Submit Batch (${validBatchItems.length} torrents)`
-                  : (forceDownload ? 'Confirm & Download Anyway' : 'Confirm & Download')
+              : isSmart
+                ? 'Start Smart Download'
+                : (existingRequest && !forceDownload)
+                  ? 'Add to My Dashboard'
+                  : validBatchItems.length > 1
+                    ? `Confirm & Submit Batch (${validBatchItems.length} torrents)`
+                    : (forceDownload ? 'Confirm & Download Anyway' : 'Confirm & Download')
           }}
         </span>
       </button>
@@ -217,7 +220,9 @@ import Step3MetadataCard from './Step3MetadataCard.vue';
 import Step3BatchSummary from './Step3BatchSummary.vue';
 import Step3EpisodicScope from './Step3EpisodicScope.vue';
 import Step3ReleaseSection from './Step3ReleaseSection.vue';
+import { computed } from 'vue';
 import type { MediaType } from '../../stores/requests';
+import type { DownloadScope } from '../../composables/useSmartRequest';
 import type {
   MetadataCandidate,
   CanonicalRequestSummary,
@@ -226,7 +231,7 @@ import type {
 } from '../../views/RequestView.vue';
 import type { CandidateSortOption } from '../../lib/releaseExplorer';
 
-defineProps<{
+const props = defineProps<{
   selectedCandidate: MetadataCandidate | null;
   mediaType: MediaType;
   step3Error: string | null;
@@ -235,7 +240,8 @@ defineProps<{
   validBatchItems: BatchItem[];
   batchSeasonInput: number | null;
   totalBatchSize: number;
-  downloadGranularity: 'season' | 'episode';
+  downloadGranularity: DownloadScope;
+  smartAvailable?: boolean;
   seasonNumber: number | null;
   episodeNumber: number | null;
   waitlistNextSeason: boolean;
@@ -280,7 +286,7 @@ defineEmits<{
   (e: 'confirm'): void;
   (e: 'update:forceDownload', val: boolean): void;
   (e: 'setAnimeTitle', title: string): void;
-  (e: 'granularityChange', val: 'season' | 'episode'): void;
+  (e: 'granularityChange', val: DownloadScope): void;
   (e: 'seasonOrEpisodeChange'): void;
   (e: 'update:seasonNumber', val: number | null): void;
   (e: 'update:episodeNumber', val: number | null): void;
@@ -304,4 +310,6 @@ defineEmits<{
   (e: 'selectRelease', candidate: ReleaseCandidate): void;
   (e: 'navigateToWaitlistWithMetadata'): void;
 }>();
+
+const isSmart = computed(() => props.downloadGranularity === 'smart');
 </script>

@@ -41,6 +41,8 @@ export interface WaitlistEntry {
   graceHours?: number;
   coRequesterCount?: number;
   lastCheckResult?: string | null;
+  smart?: boolean;
+  smartWaiting?: boolean;
 }
 
 export interface CreateWaitlistPayload {
