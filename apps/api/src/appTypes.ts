@@ -1,3 +1,5 @@
+import type { IAdminAlertService } from './services/adminAlertService';
+import type { StalledDownloadJob } from './jobs/stalledDownloadJob';
 import Database from 'better-sqlite3';
 import { AppDatabase } from './db';
 import { IJellyfinService } from './services/jellyfin';
@@ -109,5 +111,7 @@ declare module 'fastify' {
     watchPartyCleanup: WatchPartyCleanupJob;
     sessionMonitoring: ISessionMonitoringService;
     telegramPairing: ITelegramPairingService;
+    adminAlerts: IAdminAlertService;
+    stalledDownloads: StalledDownloadJob;
   }
 }

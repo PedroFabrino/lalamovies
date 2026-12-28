@@ -50,6 +50,7 @@ export async function executeRetryRequest(params: ExecuteRetryParams): Promise<R
   let destPath = item.jellyfinPath;
   let isComplete = false;
   let torrentSize = item.sizeBytes;
+  let torrentGone = !item.qbTorrentHash;
 
   if (destPath && fs.existsSync(destPath)) {
     isComplete = true;
@@ -59,6 +60,8 @@ export async function executeRetryRequest(params: ExecuteRetryParams): Promise<R
     try {
       const torrents = qbittorrent.getAllTorrents ? await qbittorrent.getAllTorrents() : [];
       const found = torrents.find((t: TorrentInfo) => t.hash.toLowerCase() === item.qbTorrentHash?.toLowerCase());
+      // An empty list can also mean that qBittorrent did not answer.
+      torrentGone = torrents.length > 0 && !found;
       if (found) {
         torrentSize = found.size;
         if (
@@ -138,6 +141,15 @@ export async function executeRetryRequest(params: ExecuteRetryParams): Promise<R
     });
 
     return { request: updated, message: 'Request successfully completed and synced to Jellyfin' };
+  }
+
+  if (torrentGone && item.magnetLink) {
+    // Nothing would ever download it again, so the queue has to add it back.
+    const requeued = await stateMachine.transition(id, RequestStatus.QUEUED, {
+      broadcast: true,
+      extraFields: { errorMessage: null, qbTorrentHash: null, deferredReason: 'waiting_for_slot' },
+    });
+    return { request: requeued, message: 'Request queued for download again' };
   }
 
   const updated = await stateMachine.transition(id, RequestStatus.DOWNLOADING, {

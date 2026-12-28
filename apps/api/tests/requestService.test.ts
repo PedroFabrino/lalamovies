@@ -382,7 +382,7 @@ describe('RequestService', () => {
       await expect(service.retryRequest('req-active')).rejects.toMatchObject({ statusCode: 400 });
     });
 
-    it('resets to downloading when media is incomplete on disk', async () => {
+    it('queues again when media is incomplete and there is no torrent', async () => {
       const service = createService();
       requestsRepo.create({
         id: 'req-err-1',
@@ -397,8 +397,8 @@ describe('RequestService', () => {
       });
 
       const res = await service.retryRequest('req-err-1');
-      expect(res.request.status).toBe(RequestStatus.DOWNLOADING);
-      expect(res.message).toBe('Request reset to downloading');
+      expect(res.request.status).toBe(RequestStatus.QUEUED);
+      expect(res.message).toBe('Request queued for download again');
     });
   });
 

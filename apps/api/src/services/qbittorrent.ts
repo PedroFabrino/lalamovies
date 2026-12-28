@@ -6,10 +6,36 @@ export interface TorrentInfo {
   eta: number; // seconds
   state: string;
   size: number;
+  /** Unix time of the last data transfer. */
+  lastActivity?: number;
+  /** Copies of the torrent that connected peers hold. Below 1 it cannot finish. */
+  availability?: number;
 }
 
 import { parseTorrentBuffer } from './torrentParser';
 import { extractHashFromMagnet, resolveTorrentSource } from './torrentSource';
+
+type RawTorrent = Pick<TorrentInfo, 'hash' | 'name' | 'progress' | 'dlspeed' | 'eta' | 'state' | 'size' | 'availability'> & {
+  last_activity?: number;
+};
+
+/** A torrent without data for this long is not counted as using a download slot. */
+const IDLE_SLOT_S = 30 * 60;
+/** A queued torrent counts this long, so that promoted requests fill the free slots only once. */
+const IDLE_QUEUED_S = 2 * 60 * 60;
+
+
+const toTorrentInfo = (item: RawTorrent): TorrentInfo => ({
+  hash: item.hash,
+  name: item.name,
+  progress: item.progress,
+  dlspeed: item.dlspeed,
+  eta: item.eta,
+  state: item.state,
+  size: item.size,
+  lastActivity: item.last_activity,
+  availability: item.availability,
+});
 
 export class QBittorrentError extends Error {
   constructor(message: string, public statusCode = 502) {
@@ -26,6 +52,7 @@ export interface IQBittorrentService {
   getAllTorrents?(): Promise<TorrentInfo[]>;
   getTorrentFiles?(hash: string): Promise<Array<{ index: number; name: string; size: number; priority?: number }>>;
   setFilePriority?(hash: string, fileIndex: number, priority: number): Promise<void>;
+  moveToBottom?(hash: string): Promise<void>;
   removeTorrent(hash: string, deleteFiles?: boolean): Promise<void>;
 }
 
@@ -233,10 +260,14 @@ export class QBittorrentService implements IQBittorrentService {
       if (!res.ok) {
         return 0;
       }
-      const data = (await res.json()) as Array<{ state: string }>;
+      const data = (await res.json()) as Array<{ state: string; last_activity?: number }>;
       // Count actively downloading torrents
-      const activeStates = ['downloading', 'stalledDL', 'metaDL', 'forcedDL', 'allocating'];
-      return data.filter((t) => activeStates.includes(t.state)).length;
+      const activeStates = ['downloading', 'stalledDL', 'metaDL', 'forcedDL', 'allocating', 'queuedDL'];
+      const idleLimit: Record<string, number> = { stalledDL: IDLE_SLOT_S, metaDL: IDLE_SLOT_S, queuedDL: IDLE_QUEUED_S };
+      const nowS = Date.now() / 1000;
+      const isDead = (t: { state: string; last_activity?: number }) =>
+        t.state in idleLimit && Boolean(t.last_activity) && t.last_activity! < nowS - idleLimit[t.state];
+      return data.filter((t) => activeStates.includes(t.state) && !isDead(t)).length;
     } catch {
       return 0;
     }
@@ -247,27 +278,10 @@ export class QBittorrentService implements IQBittorrentService {
     try {
       const res = await this.fetchWithAuth(`/api/v2/torrents/info?hashes=${encodeURIComponent(hash)}`);
       if (!res.ok) return null;
-      const data = (await res.json()) as Array<{
-        hash: string;
-        name: string;
-        progress: number;
-        dlspeed: number;
-        eta: number;
-        state: string;
-        size: number;
-      }>;
+      const data = (await res.json()) as RawTorrent[];
 
       if (!data || data.length === 0) return null;
-      const item = data[0];
-      return {
-        hash: item.hash,
-        name: item.name,
-        progress: item.progress,
-        dlspeed: item.dlspeed,
-        eta: item.eta,
-        state: item.state,
-        size: item.size,
-      };
+      return toTorrentInfo(data[0]);
     } catch {
       return null;
     }
@@ -277,24 +291,8 @@ export class QBittorrentService implements IQBittorrentService {
     try {
       const res = await this.fetchWithAuth('/api/v2/torrents/info');
       if (!res.ok) return [];
-      const data = (await res.json()) as Array<{
-        hash: string;
-        name: string;
-        progress: number;
-        dlspeed: number;
-        eta: number;
-        state: string;
-        size: number;
-      }>;
-      return (data || []).map((item) => ({
-        hash: item.hash,
-        name: item.name,
-        progress: item.progress,
-        dlspeed: item.dlspeed,
-        eta: item.eta,
-        state: item.state,
-        size: item.size,
-      }));
+      const data = (await res.json()) as RawTorrent[];
+      return (data || []).map(toTorrentInfo);
     } catch {
       return [];
     }
@@ -349,6 +347,16 @@ export class QBittorrentService implements IQBittorrentService {
     }
   }
 
+  /** Sends a torrent to the end of the download queue, which frees its slot for the next one. */
+  async moveToBottom(hash: string): Promise<void> {
+    const res = await this.fetchWithAuth('/api/v2/torrents/bottomPrio', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ hashes: hash }).toString(),
+    });
+    if (!res.ok) throw new QBittorrentError(`Failed to move torrent to the end of the queue: HTTP ${res.status}`);
+  }
+
   async removeTorrent(hash: string, deleteFiles = false): Promise<void> {
     if (!hash) return;
     try {
@@ -357,13 +365,14 @@ export class QBittorrentService implements IQBittorrentService {
         deleteFiles: String(deleteFiles),
       });
 
-      await this.fetchWithAuth('/api/v2/torrents/delete', {
+      const res = await this.fetchWithAuth('/api/v2/torrents/delete', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: params.toString(),
       });
+      if (!res.ok) throw new QBittorrentError(`Failed to remove torrent: HTTP ${res.status}`);
     } catch (err) {
       if (err instanceof QBittorrentError) throw err;
       throw new QBittorrentError(`Failed to remove torrent: ${(err as Error).message}`);

@@ -93,7 +93,7 @@ describe('POST /requests/:id/retry', () => {
     expect(res.json().message).toContain('Only requests in error state can be retried');
   });
 
-  it('resets incomplete torrent to downloading status', async () => {
+  it('queues an incomplete request without a torrent again', async () => {
     app.db.insert(downloadRequests).values({
       id: 'req_err_retry_1',
       userId: testUserId,
@@ -114,7 +114,7 @@ describe('POST /requests/:id/retry', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json().request.status).toBe('downloading');
+    expect(res.json().request.status).toBe('queued');
     expect(res.json().request.errorMessage).toBeNull();
   });
 

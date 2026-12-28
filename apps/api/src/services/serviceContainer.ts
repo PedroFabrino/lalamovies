@@ -8,6 +8,9 @@ import { IMetadataService, MetadataService } from './metadata';
 import { IQBittorrentService, QBittorrentService } from './qbittorrent';
 import { ICleanupService, CleanupService } from './cleanup';
 import { INotificationService, NotificationService } from './notifications';
+import { AdminAlertService, IAdminAlertService } from './adminAlertService';
+import { AdminChatRepository } from './adminChatRepository';
+import { StalledDownloadJob } from '../jobs/stalledDownloadJob';
 import { updateUserReportCardMessage } from './telegramReportCard';
 import { IFileSystemService, FileSystemService } from './fileSystem';
 import { IProwlarrService, ProwlarrService } from './prowlarr';
@@ -67,6 +70,8 @@ export interface CreatedServices {
   watchPartyCleanup: WatchPartyCleanupJob;
   sessionMonitoring: ISessionMonitoringService;
   telegramPairing: ITelegramPairingService;
+  adminAlerts: IAdminAlertService;
+  stalledDownloads: StalledDownloadJob;
 }
 
 export function setupServices(
@@ -285,7 +290,8 @@ export function setupServices(
     process.env.JELLYFIN_API_KEY
   );
 
-  const { poller, unarchiveDaemon, cleanupCron, transcriptionCron, watchPartyCleanup } =
+  const adminAlerts = new AdminAlertService(new AdminChatRepository(db), app.log);
+  const { poller, stalledDownloads, unarchiveDaemon, cleanupCron, transcriptionCron, watchPartyCleanup } =
     setupJobs(app, options, {
       db,
       requestsRepo,
@@ -302,6 +308,7 @@ export function setupServices(
       subgen,
       watchPartyRepo,
       syncPlay,
+      adminAlerts,
     });
 
   const sessionMonitoring =
@@ -324,6 +331,7 @@ export function setupServices(
     unarchive, unarchiveDaemon, stateMachine, requestsRepo, episodesRepo,
     episodicPruning, requestService, serviceApiKey, watcherUrl, streamerUrl,
     watchPartyRepo, syncPlay, watchPartyCleanup, sessionMonitoring, telegramPairing,
+    adminAlerts, stalledDownloads,
   };
   for (const [key, val] of Object.entries(decorations)) {
     app.decorate(key, val);
@@ -335,5 +343,6 @@ export function setupServices(
     upNext, animeSeason, subtitleInspection, subgen, openSubtitles, unarchive,
     requestService, poller, unarchiveDaemon, cleanupCron, transcriptionCron,
     watchPartyRepo, syncPlay, watchPartyCleanup, sessionMonitoring, telegramPairing,
+    adminAlerts, stalledDownloads,
   };
 }

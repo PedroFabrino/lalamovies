@@ -2,11 +2,13 @@ import { FastifyInstance } from 'fastify';
 import { AppOptions } from '../appTypes';
 import { AppDatabase } from '../db';
 import { DownloadPoller } from '../jobs/downloadPoller';
+import { StalledDownloadJob } from '../jobs/stalledDownloadJob';
 import { UnarchiveDaemon } from '../jobs/unarchiveDaemon';
 import { CleanupCron } from '../jobs/cleanupCron';
 import { TranscriptionCron } from '../jobs/transcriptionCron';
 import { WatchPartyCleanupJob } from '../jobs/watchPartyCleanup';
 import { isFeatureEnabled } from '../middleware/featureFlags';
+import { IAdminAlertService } from './adminAlertService';
 import { ICleanupService } from './cleanup';
 import { IFileSystemService } from './fileSystem';
 import { IJellyfinService } from './jellyfin';
@@ -38,10 +40,12 @@ export interface JobServicesContext {
   subgen: ISubgenService;
   watchPartyRepo: IWatchPartyRepository;
   syncPlay: IJellyfinSyncPlayService;
+  adminAlerts: IAdminAlertService;
 }
 
 export interface CreatedJobs {
   poller: DownloadPoller;
+  stalledDownloads: StalledDownloadJob;
   unarchiveDaemon: UnarchiveDaemon;
   cleanupCron: CleanupCron;
   transcriptionCron: TranscriptionCron;
@@ -82,6 +86,21 @@ export function setupJobs(
 
   if (options.startPoller) {
     poller.start();
+  }
+
+  const stalledDownloads = new StalledDownloadJob({
+    requestsRepo: ctx.requestsRepo,
+    qbittorrent: ctx.qbittorrent,
+    stateMachine: ctx.stateMachine,
+    adminAlerts: ctx.adminAlerts,
+    logger: {
+      info: (msg: string) => app.log.info(msg),
+      error: (msg: string, err?: unknown) => app.log.error(err, msg),
+    },
+  });
+
+  if (options.startPoller) {
+    stalledDownloads.start();
   }
 
   const unarchiveDaemon =
@@ -170,6 +189,7 @@ export function setupJobs(
 
   return {
     poller,
+    stalledDownloads,
     unarchiveDaemon,
     cleanupCron,
     transcriptionCron,

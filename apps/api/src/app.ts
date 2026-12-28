@@ -40,6 +40,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     services.poller.stop();
     services.unarchiveDaemon.stop();
     services.cleanupCron.stop();
+    services.stalledDownloads.stop();
     services.transcriptionCron.stop();
     services.watchPartyCleanup.stop();
     sqlite.close();
