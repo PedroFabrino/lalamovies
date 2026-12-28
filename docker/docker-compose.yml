@@ -141,21 +141,22 @@ services:
       # When Caddy is used for external HTTPS access, set this to your public domain.
       # For local-only access, leave as http://localhost:8096.
       - JELLYFIN_PublishedServerUrl=${JELLYFIN_PublishedServerUrl:-https://${JELLYFIN_DOMAIN:-watch.lalamovies.stream}}
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=all
+      # Disabled temporarily: WSL2/NVIDIA prestart hook failing with ld.so _dl_setup_hash assertion
+      # - NVIDIA_VISIBLE_DEVICES=all
+      # - NVIDIA_DRIVER_CAPABILITIES=all
     ports:
       - "${JELLYFIN_PORT:-8096}:8096"
     volumes:
       - ./config/jellyfin:/config
       - ./cache/jellyfin:/cache
       - ${MEDIA_DATA_PATH:-D:/MediaServer/media_data}:/media_data:rslave
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
     depends_on:
       - rclone
 
