@@ -18,18 +18,66 @@ describe('JellyfinService utilities', () => {
     });
 
     it('swallows errors — does not throw when refreshLibrary rejects', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const service = new JellyfinService('http://localhost:8096', 'key');
       vi.spyOn(service, 'refreshLibrary').mockRejectedValue(new Error('network down'));
 
       await expect(service.safeRefresh()).resolves.toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledOnce();
     });
 
     it('swallows JellyfinApiError', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const service = new JellyfinService('http://localhost:8096', 'key');
       const { JellyfinApiError } = await import('../src/services/jellyfin');
       vi.spyOn(service, 'refreshLibrary').mockRejectedValue(new JellyfinApiError('HTTP 500', 500));
 
       await expect(service.safeRefresh()).resolves.toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledOnce();
+    });
+  });
+
+  // ── Authorization headers ──────────────────────────────────────────────────
+
+  describe('Authorization header format', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('refreshLibrary sends Token in Authorization header and omits X-Emby-Token', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 });
+      vi.stubGlobal('fetch', fetchMock);
+      const service = new JellyfinService('http://localhost:8096', 'key');
+
+      await service.refreshLibrary();
+
+      const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+      expect(headers.Authorization).toContain('MediaBrowser');
+      expect(headers.Authorization).toContain('Token="key"');
+      expect(headers['X-Emby-Token']).toBeUndefined();
+      expect(headers['X-Emby-Authorization']).toBeUndefined();
+    });
+
+    it('authenticateUser sends MediaBrowser Authorization without Token', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          AccessToken: 'user-tok',
+          User: { Id: 'u1', Name: 'alice', Policy: { IsAdministrator: false } },
+        }),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const service = new JellyfinService('http://localhost:8096', 'key');
+
+      await service.authenticateUser('alice', 'secret');
+
+      const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+      expect(headers.Authorization).toContain('MediaBrowser');
+      expect(headers.Authorization).not.toContain('Token=');
+      expect(headers['X-Emby-Token']).toBeUndefined();
+      expect(headers['X-Emby-Authorization']).toBeUndefined();
     });
   });
 

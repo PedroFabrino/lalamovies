@@ -56,22 +56,17 @@ export class JellyfinService implements IJellyfinService {
     this.apiKey = apiKey || process.env.JELLYFIN_API_KEY || '';
   }
 
-  private getAuthHeader(): string {
-    return `MediaBrowser Client="${this.clientName}", Device="${this.deviceName}", DeviceId="${this.deviceId}", Version="${this.version}"`;
+  private getAuthHeader(token?: string): string {
+    const base = `MediaBrowser Client="${this.clientName}", Device="${this.deviceName}", DeviceId="${this.deviceId}", Version="${this.version}"`;
+    return token ? `${base}, Token="${token}"` : base;
   }
 
-  private getHeaders(): Record<string, string> {
-    const authHeader = this.getAuthHeader();
-    const headers: Record<string, string> = {
+  private getHeaders(includeToken = true): Record<string, string> {
+    const key = includeToken ? ((this.getDynamicApiKey ? this.getDynamicApiKey() : null) || this.apiKey) : '';
+    return {
       'Content-Type': 'application/json',
-      'Authorization': authHeader,
-      'X-Emby-Authorization': authHeader,
+      'Authorization': this.getAuthHeader(key || undefined),
     };
-    const key = (this.getDynamicApiKey ? this.getDynamicApiKey() : null) || this.apiKey;
-    if (key) {
-      headers['X-Emby-Token'] = key;
-    }
-    return headers;
   }
 
   async authenticateUser(username: string, password: string): Promise<JellyfinAuthResult> {
@@ -79,7 +74,7 @@ export class JellyfinService implements IJellyfinService {
     try {
       const response = await fetch(url, {
         method: 'POST',
-        headers: this.getHeaders(),
+        headers: this.getHeaders(false),
         body: JSON.stringify({
           Username: username,
           Pw: password,
@@ -171,8 +166,8 @@ export class JellyfinService implements IJellyfinService {
   async safeRefresh(): Promise<void> {
     try {
       await this.refreshLibrary();
-    } catch {
-      // intentionally swallowed — refresh is best-effort
+    } catch (err) {
+      console.warn('[JellyfinService] safeRefresh failed:', err);
     }
   }
 

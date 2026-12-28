@@ -105,6 +105,12 @@ describe('SessionMonitoringService (Unit)', () => {
     const service = new SessionMonitoringService('http://mock-jellyfin:8096', 'mock-key');
     const sessions = await service.getSessions();
 
+    const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+    expect(headers.Authorization).toContain('MediaBrowser');
+    expect(headers.Authorization).toContain('Token="mock-key"');
+    expect(headers['X-Emby-Token']).toBeUndefined();
+    expect(headers['X-Emby-Authorization']).toBeUndefined();
+
     expect(sessions).toHaveLength(2);
 
     expect(sessions[0].id).toBe('sess-1');

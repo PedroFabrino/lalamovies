@@ -31,14 +31,11 @@ export class StreamerJellyfinService implements IStreamerJellyfinService {
   }
 
   private getHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
+    const auth = `MediaBrowser Client="MDM-Streamer", Device="Server", DeviceId="mdm-streamer", Version="1.0.0"${this.apiKey ? `, Token="${this.apiKey}"` : ''}`;
+    return {
       'Content-Type': 'application/json',
-      'X-Emby-Authorization': 'MediaBrowser Client="MDM-Streamer", Device="Server", DeviceId="mdm-streamer", Version="1.0.0"',
+      'Authorization': auth,
     };
-    if (this.apiKey) {
-      headers['X-Emby-Token'] = this.apiKey;
-    }
-    return headers;
   }
 
   async ensureStreamLibrary(): Promise<string> {

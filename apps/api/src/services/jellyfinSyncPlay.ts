@@ -32,20 +32,17 @@ export class JellyfinSyncPlayService implements IJellyfinSyncPlayService {
     this.apiKey = apiKey || process.env.JELLYFIN_API_KEY || '';
   }
 
-  private getAuthHeader(): string {
-    return `MediaBrowser Client="${this.clientName}", Device="${this.deviceName}", DeviceId="${this.deviceId}", Version="${this.version}"`;
+  private getAuthHeader(token?: string): string {
+    const base = `MediaBrowser Client="${this.clientName}", Device="${this.deviceName}", DeviceId="${this.deviceId}", Version="${this.version}"`;
+    return token ? `${base}, Token="${token}"` : base;
   }
 
   private getHeaders(userToken?: string): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Emby-Authorization': this.getAuthHeader(),
-    };
     const key = userToken || (this.getDynamicApiKey ? this.getDynamicApiKey() : null) || this.apiKey;
-    if (key) {
-      headers['X-Emby-Token'] = key;
-    }
-    return headers;
+    return {
+      'Content-Type': 'application/json',
+      'Authorization': this.getAuthHeader(key || undefined),
+    };
   }
 
   async listSyncPlayGroups(userToken?: string): Promise<SyncPlayGroupDetails[]> {

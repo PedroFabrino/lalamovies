@@ -149,15 +149,12 @@ export class SessionMonitoringService implements ISessionMonitoringService {
   }
 
   private getHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Emby-Authorization': `MediaBrowser Client="${this.clientName}", Device="${this.deviceName}", DeviceId="${this.deviceId}", Version="${this.version}"`,
-    };
     const key = (this.getDynamicApiKey ? this.getDynamicApiKey() : null) || this.apiKey;
-    if (key) {
-      headers['X-Emby-Token'] = key;
-    }
-    return headers;
+    const auth = `MediaBrowser Client="${this.clientName}", Device="${this.deviceName}", DeviceId="${this.deviceId}", Version="${this.version}"${key ? `, Token="${key}"` : ''}`;
+    return {
+      'Content-Type': 'application/json',
+      'Authorization': auth,
+    };
   }
 
   async getSessions(): Promise<PlaybackSession[]> {

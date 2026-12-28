@@ -59,6 +59,11 @@ describe('Streamer Jellyfin Client', () => {
         'http://localhost:8096/Items/stream-id-999/Refresh',
         expect.objectContaining({ method: 'POST' })
       );
+      const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+      expect(headers.Authorization).toContain('MediaBrowser');
+      expect(headers.Authorization).toContain('Token="test-key"');
+      expect(headers['X-Emby-Token']).toBeUndefined();
+      expect(headers['X-Emby-Authorization']).toBeUndefined();
     } finally {
       global.fetch = originalFetch;
       sqlite.close();
