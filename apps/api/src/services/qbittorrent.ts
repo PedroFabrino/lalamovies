@@ -44,6 +44,12 @@ export class QBittorrentError extends Error {
   }
 }
 
+export class UnresolvedHashError extends QBittorrentError {
+  constructor(message: string, public transient = false) {
+    super(message);
+  }
+}
+
 export interface IQBittorrentService {
   addTorrent(magnetLink: string, savePath?: string): Promise<string>;
   addTorrentFile(fileBuffer: Buffer | Uint8Array, savePath?: string, fileName?: string): Promise<string>;
@@ -150,7 +156,11 @@ export class QBittorrentService implements IQBittorrentService {
     }
 
     const effectiveLink = resolved.resolvedMagnet || magnetLink;
-    let hash = resolved.hash || extractHashFromMagnet(effectiveLink);
+    const hash = resolved.hash || extractHashFromMagnet(effectiveLink);
+    // Without a hash we cannot tell which torrent is ours, so fail before qBittorrent adds anything.
+    if (!hash) {
+      throw new UnresolvedHashError('Could not resolve the torrent hash from the download link', resolved.transient);
+    }
 
     const formData = new FormData();
     formData.append('urls', effectiveLink);
@@ -166,43 +176,20 @@ export class QBittorrentService implements IQBittorrentService {
 
       if (!res.ok) {
         if (res.status === 409) {
-          if (hash) {
-            return hash;
-          }
-          try {
-            const torrents = await this.getAllTorrents();
-            if (torrents.length > 0) {
-              return torrents[0]?.hash || '';
-            }
-          } catch {
-            // ignore
-          }
+          return hash;
         }
         throw new QBittorrentError(`Failed to add torrent: HTTP ${res.status}`);
       }
 
       const text = await res.text();
       if (text.trim() === 'Fails.') {
-        if (hash) {
-          try {
-            const existing = await this.getTorrentStatus(hash);
-            if (existing) return hash;
-          } catch {
-            // Ignore failure when probing existing torrent status
-          }
+        try {
+          const existing = await this.getTorrentStatus(hash);
+          if (existing) return hash;
+        } catch {
+          // Ignore failure when probing existing torrent status
         }
         throw new QBittorrentError('qBittorrent rejected the torrent magnet link');
-      }
-
-      if (!hash) {
-        try {
-          const torrents = await this.getAllTorrents();
-          if (torrents.length > 0) {
-            hash = torrents[0]?.hash || '';
-          }
-        } catch {
-          // ignore
-        }
       }
 
       return hash;

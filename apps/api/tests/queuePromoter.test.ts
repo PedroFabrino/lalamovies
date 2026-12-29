@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../src/db/schema';
 import { RequestsRepository } from '../src/services/requestsRepository';
 import { promoteQueuedRequests } from '../src/services/queuePromoter';
-import { RequestStatus } from '../src/services/requestStateMachine';
+import { RequestStateMachine, RequestStatus } from '../src/services/requestStateMachine';
+import { UnresolvedHashError } from '../src/services/qbittorrent';
 
 describe('queuePromoter - Disk Safety & Quota Gating', () => {
   let sqlite: Database.Database;
@@ -187,5 +188,76 @@ describe('queuePromoter - Disk Safety & Quota Gating', () => {
     const item = requestsRepo.findById('req-3');
     expect(item?.status).toBe(RequestStatus.DOWNLOADING);
     expect(item?.deferredReason).toBeNull();
+  });
+
+  describe('unresolved download link', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const queue = (id: string) =>
+      requestsRepo.create({
+        id,
+        userId: 'user-1',
+        magnetLink: 'http://prowlarr/download',
+        mediaType: 'movie',
+        title: 'Broken Link',
+        status: RequestStatus.QUEUED,
+        requestedAt: new Date().toISOString(),
+        keepFlag: false,
+        transcriptionStatus: 'none',
+      });
+
+    const failingQb = (onAdd: () => void = () => {}) => ({
+      getActiveTorrentCount: async () => 0,
+      addTorrent: vi.fn(async () => {
+        onAdd();
+        throw new UnresolvedHashError('no hash');
+      }),
+    });
+
+    const promote = (qb: unknown) =>
+      promoteQueuedRequests({
+        db,
+        requestsRepo,
+        qbittorrent: qb as any,
+        fileSystem: {} as any,
+        stateMachine: new RequestStateMachine(requestsRepo),
+        stagingPath: '/tmp/staging',
+      });
+
+    const SPACING_MS = 20 * 60_000;
+
+    it('backs off instead of retrying on the next run', async () => {
+      queue('req-backoff');
+      const qb = failingQb();
+      await promote(qb);
+      await promote(qb);
+      expect(qb.addTorrent).toHaveBeenCalledTimes(1);
+    });
+
+    it('moves to error after five spaced failures', async () => {
+      queue('req-dead');
+      const qb = failingQb();
+      for (let i = 0; i < 5; i++) {
+        await promote(qb);
+        vi.advanceTimersByTime(SPACING_MS);
+      }
+      expect(qb.addTorrent).toHaveBeenCalledTimes(5);
+      expect(requestsRepo.findById('req-dead')?.status).toBe(RequestStatus.ERROR);
+    });
+
+    it('does not move to error when the link was replaced during the last attempt', async () => {
+      queue('req-replaced');
+      let calls = 0;
+      const qb = failingQb(() => {
+        if (++calls === 5) requestsRepo.update('req-replaced', { magnetLink: 'magnet:?xt=urn:btih:new' });
+      });
+      for (let i = 0; i < 5; i++) {
+        await promote(qb);
+        vi.advanceTimersByTime(SPACING_MS);
+      }
+      expect(calls).toBe(5);
+      expect(requestsRepo.findById('req-replaced')?.status).toBe(RequestStatus.QUEUED);
+    });
   });
 });

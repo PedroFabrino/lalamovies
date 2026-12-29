@@ -12,6 +12,7 @@ import { IRequestStateMachine, RequestStateMachine, RequestStatus } from '../ser
 import { IRequestsRepository, RequestsRepository } from '../services/requestsRepository';
 import { IEpisodesRepository, EpisodesRepository } from '../services/episodesRepository';
 import { promoteQueuedRequests, resolvePollerNotificationRecipients } from '../services/queuePromoter';
+import { findOrphanTorrent } from '../utils/findOrphanTorrent';
 
 export type PollerLogger = {
   info: (msg: string) => void;
@@ -100,11 +101,10 @@ export class DownloadPoller {
           if (this.qbittorrent.getAllTorrents) {
             try {
               const allTorrents = await this.qbittorrent.getAllTorrents();
-              const reqCleanTitle = req.title.toLowerCase().replace(/[^a-z0-9]/g, '');
-              const matched = allTorrents.find((t) => {
-                const tCleanName = t.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-                return tCleanName.includes(reqCleanTitle) || reqCleanTitle.includes(tCleanName);
-              });
+              const matched = findOrphanTorrent(
+                allTorrents.filter((t) => !this.requestsRepo.findWithTorrentHash(t.hash)),
+                req
+              );
 
               if (matched) {
                 this.logger?.info(

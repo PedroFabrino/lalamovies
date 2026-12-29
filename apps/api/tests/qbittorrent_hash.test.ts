@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QBittorrentService } from '../src/services/qbittorrent';
 import { DownloadPoller } from '../src/jobs/downloadPoller';
+import { findOrphanTorrent } from '../src/utils/findOrphanTorrent';
 import { FileSystemService } from '../src/services/fileSystem';
 import { IJellyfinService } from '../src/services/jellyfin';
 import Database from 'better-sqlite3';
@@ -10,6 +11,8 @@ import { eq } from 'drizzle-orm';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { isBackingOff, recordUnresolved } from '../src/services/unresolvedLinkRetry';
+import { resolveTorrentSource } from '../src/services/torrentSource';
 
 describe('QBittorrentService - URL download and Hash Resolution', () => {
   it('extracts real infoHash when adding Prowlarr HTTP download URL that redirects to magnet', async () => {
@@ -66,6 +69,128 @@ describe('QBittorrentService - URL download and Hash Resolution', () => {
 
     const hash = await service.addTorrent(magnet);
     expect(hash).toBe(hashExpected);
+  });
+
+  it('throws when the link answers with something other than a torrent', async () => {
+    const service = new QBittorrentService('http://localhost:8080', 'admin', 'adminadmin');
+    const add = vi.spyOn(service as any, 'fetchWithAuth');
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn().mockResolvedValue(new Response('<html></html>', { status: 200 }));
+
+    try {
+      await expect(service.addTorrent('http://prowlarr:9696/1/download?apikey=test')).rejects.toThrow('hash');
+      expect(add).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('throws without adding anything when the download link does not resolve to a hash', async () => {
+    const service = new QBittorrentService('http://localhost:8080', 'admin', 'adminadmin');
+    const add = vi.spyOn(service as any, 'fetchWithAuth');
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn().mockRejectedValue(new Error('timeout'));
+
+    try {
+      await expect(service.addTorrent('http://prowlarr:9696/1/download?apikey=test')).rejects.toThrow('hash');
+      expect(add).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
+describe('unresolved link retry', () => {
+  it('backs off after a failure and gives up after five', () => {
+    expect(recordUnresolved('r1', 'link')).toBe(false);
+    expect(isBackingOff('r1', 'link')).toBe(true);
+    expect(isBackingOff('r1', 'replaced-link')).toBe(false);
+    for (let i = 0; i < 3; i++) expect(recordUnresolved('r1', 'link')).toBe(false);
+    expect(recordUnresolved('r1', 'link')).toBe(true);
+  });
+});
+
+describe('transient resolve failures', () => {
+  const url = 'http://prowlarr:9696/1/download?apikey=test';
+  const withFetch = async (mock: any, run: () => Promise<void>) => {
+    const originalFetch = global.fetch;
+    global.fetch = mock;
+    try {
+      await run();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  };
+
+  it('flags an unreachable or overloaded indexer as transient', async () => {
+    await withFetch(vi.fn().mockRejectedValue(new Error('timeout')), async () => {
+      expect((await resolveTorrentSource(url)).transient).toBe(true);
+      const service = new QBittorrentService('http://localhost:8080', 'admin', 'adminadmin');
+      await expect(service.addTorrent(url)).rejects.toMatchObject({ transient: true });
+    });
+    await withFetch(vi.fn().mockResolvedValue(new Response('', { status: 503 })), async () => {
+      expect((await resolveTorrentSource(url)).transient).toBe(true);
+    });
+  });
+
+  it('does not flag a link that answers with something else', async () => {
+    for (const status of [200, 404]) {
+      await withFetch(vi.fn().mockResolvedValue(new Response('<html></html>', { status })), async () => {
+        expect((await resolveTorrentSource(url)).transient).toBe(false);
+      });
+    }
+  });
+
+  it('never gives up on transient failures', () => {
+    for (let i = 0; i < 10; i++) expect(recordUnresolved('r-transient', 'link', true)).toBe(false);
+    expect(isBackingOff('r-transient', 'link')).toBe(true);
+  });
+
+  it('keeps the permanent failure count across a transient one', () => {
+    for (let i = 0; i < 4; i++) expect(recordUnresolved('r-mixed', 'link')).toBe(false);
+    expect(recordUnresolved('r-mixed', 'link', true)).toBe(false);
+    expect(recordUnresolved('r-mixed', 'link')).toBe(true);
+  });
+});
+
+describe('findOrphanTorrent', () => {
+  const request = { title: 'Cheat Mage', seasonNumber: 1, episodeNumber: 9 };
+
+  it('ignores a torrent whose name has no Latin characters or digits', () => {
+    expect(findOrphanTorrent([{ name: '転生' }], { title: 'The Invite' })).toBeUndefined();
+  });
+
+  it('matches whole words only', () => {
+    expect(findOrphanTorrent([{ name: 'The.Hermit.2020.mkv' }], { title: 'Her' })).toBeUndefined();
+  });
+
+  it('does not attach a same-title movie to a season request', () => {
+    const season = { title: 'Fargo', seasonNumber: 1, episodeNumber: null };
+    expect(findOrphanTorrent([{ name: 'Fargo.1996.1080p.BluRay.mkv' }], season)).toBeUndefined();
+  });
+
+  it('does not attach a season pack from another season', () => {
+    expect(findOrphanTorrent([{ name: 'Show.S01.1080p' }], { title: 'Show', seasonNumber: 2 })).toBeUndefined();
+  });
+
+  it('does not attach another episode of the same show', () => {
+    expect(findOrphanTorrent([{ name: 'Cheat.Mage.S01E10.mkv' }], request)).toBeUndefined();
+  });
+
+  it.each([
+    ['a longer show title (movie)', 'House.of.the.Dragon.1080p.mkv', { title: 'House' }],
+    ['a longer show title (episode)', 'House.of.the.Dragon.S01E01.mkv', { title: 'House', seasonNumber: 1, episodeNumber: 1 }],
+    ['a sequel', 'Dune.Part.Two.2024.1080p.mkv', { title: 'Dune', year: 2021 }],
+    ['a non-Latin title reduced to a digit', '2.1080p.mkv', { title: '転生 2' }],
+    ['a single episode for a season request', 'Show.S01E03.mkv', { title: 'Show', seasonNumber: 1 }],
+    ['a first-season release for a second season', '[Sub] Cheat Mage - 09.mkv', { title: 'Cheat Mage', seasonNumber: 2, episodeNumber: 9 }],
+  ])('does not attach %s', (_case, name, wanted) => {
+    expect(findOrphanTorrent([{ name }], wanted)).toBeUndefined();
+  });
+
+  it('matches the requested episode', () => {
+    const torrent = { name: 'Cheat.Mage.S01E09.mkv' };
+    expect(findOrphanTorrent([torrent], request)).toBe(torrent);
   });
 });
 

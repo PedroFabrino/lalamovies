@@ -29,12 +29,15 @@ export async function resolveTorrentSource(source: string, timeoutMs = 10_000): 
   resolvedMagnet?: string;
   torrentBuffer?: Buffer;
   hash?: string;
+  transient?: boolean;
 }> {
   if (!source.startsWith('http://') && !source.startsWith('https://')) {
     const hash = extractHashFromMagnet(source);
     return { resolvedMagnet: source, hash };
   }
 
+  // True when trying the same link again later may work.
+  let transient = false;
   try {
     let currentUrl = source;
     for (let i = 0; i < 5; i++) {
@@ -42,6 +45,7 @@ export async function resolveTorrentSource(source: string, timeoutMs = 10_000): 
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       });
+      transient = res.status === 408 || res.status === 429 || res.status >= 500;
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
         if (!loc) break;
@@ -70,8 +74,9 @@ export async function resolveTorrentSource(source: string, timeoutMs = 10_000): 
       break;
     }
   } catch {
+    transient = true;
     // If fetching fails or times out, fallback to passing URL directly
   }
 
-  return { resolvedMagnet: source, hash: '' };
+  return { resolvedMagnet: source, hash: '', transient };
 }

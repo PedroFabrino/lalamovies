@@ -12,6 +12,7 @@ import { IEpisodesRepository, EpisodesRepository } from './episodesRepository';
 import { IEpisodicPruningService, EpisodicPruningService, PruneEpisodeResult } from './episodicPruningService';
 import { PlayHistoryRefresher, matchesLibraryPath } from './playHistoryRefresher';
 import { readWatchedRetentionDays, isWatchedRetentionElapsed } from '../utils/watchedRetention';
+import { findOrphanTorrent } from '../utils/findOrphanTorrent';
 
 export interface SpaceCheckResult {
   sufficient: boolean;
@@ -566,14 +567,10 @@ export class CleanupService implements ICleanupService {
 
     // 1. Remove torrent from qBittorrent and delete staging files
     let torrentHashToRemove = request.qbTorrentHash;
-    if (!torrentHashToRemove && this.qbittorrent.getAllTorrents && request.title) {
+    if (!torrentHashToRemove && request.status === RequestStatus.DOWNLOADING && this.qbittorrent.getAllTorrents && request.title) {
       try {
         const allTorrents = await this.qbittorrent.getAllTorrents();
-        const reqCleanTitle = request.title.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const matched = allTorrents.find((t) => {
-          const tCleanName = t.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-          return tCleanName.includes(reqCleanTitle) || reqCleanTitle.includes(tCleanName);
-        });
+        const matched = findOrphanTorrent(allTorrents.filter((t) => !this.requestsRepo.findWithTorrentHash(t.hash)), request);
         if (matched) {
           torrentHashToRemove = matched.hash;
         }

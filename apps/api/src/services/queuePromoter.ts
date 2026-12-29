@@ -6,6 +6,8 @@ import { IRequestsRepository } from './requestsRepository';
 import { IQBittorrentService } from './qbittorrent';
 import { IFileSystemService } from './fileSystem';
 import { IRequestStateMachine, RequestStatus } from './requestStateMachine';
+import { clearUnresolved, isBackingOff, recordUnresolved } from './unresolvedLinkRetry';
+import { UnresolvedHashError } from './qbittorrent';
 
 export function resolvePollerNotificationRecipients(
   db: AppDatabase,
@@ -136,6 +138,8 @@ export async function promoteQueuedRequests(options: QueuePromoterOptions): Prom
         continue;
       }
 
+      if (isBackingOff(queuedReq.id, queuedReq.magnetLink)) continue;
+
       try {
         let hash: string;
         if (queuedReq.torrentFilePath && fs.existsSync(queuedReq.torrentFilePath)) {
@@ -154,6 +158,7 @@ export async function promoteQueuedRequests(options: QueuePromoterOptions): Prom
           hash = await qbittorrent.addTorrent(queuedReq.magnetLink, stagingPath);
         }
 
+        clearUnresolved(queuedReq.id);
         await stateMachine.transition(queuedReq.id, RequestStatus.DOWNLOADING, {
           extraFields: {
             qbTorrentHash: hash,
@@ -170,6 +175,15 @@ export async function promoteQueuedRequests(options: QueuePromoterOptions): Prom
         slotsAvailable--;
       } catch (err) {
         logger?.error(`Failed to start queued request ${queuedReq.title}:`, err);
+        if (err instanceof UnresolvedHashError && recordUnresolved(queuedReq.id, queuedReq.magnetLink, err.transient)) {
+          // The request may have been deleted or given another link while we were fetching.
+          const current = requestsRepo.findById(queuedReq.id);
+          if (current?.status === RequestStatus.QUEUED && current.magnetLink === queuedReq.magnetLink) {
+            await stateMachine.transition(queuedReq.id, RequestStatus.ERROR, {
+              extraFields: { errorMessage: 'Download link no longer works. Replace the torrent with another release.' },
+            });
+          }
+        }
       }
     }
   }

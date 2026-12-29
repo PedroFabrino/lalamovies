@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -247,6 +247,38 @@ describe('Cleanup Bug Reproduction - Issue: full library marked for deletion wit
       // Should be recognized as played / fully consumed by the requester!
       expect(candidates[0].isFullyConsumed).toBe(true);
       expect(candidates[0].lastPlayedAt).toBeTruthy();
+    });
+  });
+
+  describe('Bug E: cleaning a request without a hash', () => {
+    it.each([
+      ['error', 0],
+      ['downloading', 1],
+    ] as const)('for a %s request removes %i orphan torrents', async (status, removals) => {
+      dbInstance.db.insert(downloadRequests).values({
+        id: 'req_no_hash',
+        userId,
+        magnetLink: 'magnet:nohash',
+        mediaType: 'movie',
+        status,
+        metadataId: '501',
+        metadataSource: 'tmdb',
+        title: 'The Invite',
+        year: 2026,
+        qbTorrentHash: null,
+        requestedAt: '2026-09-01T00:00:00Z',
+        keepFlag: false,
+      }).run();
+      const removeTorrent = vi.fn();
+      const qb = {
+        getAllTorrents: async () => [{ hash: 'unowned', name: 'The.Invite.2026.1080p.WEBRip.mkv' }],
+        removeTorrent,
+      } as unknown as IQBittorrentService;
+      const cleanup = new CleanupService(dbInstance.db, qb, mockJf, mockNotifications, tempDir);
+
+      await cleanup.cleanItem('req_no_hash');
+
+      expect(removeTorrent).toHaveBeenCalledTimes(removals);
     });
   });
 });
